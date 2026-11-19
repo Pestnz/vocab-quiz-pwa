@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, BrainCircuit, PenTool, Calendar, Settings, FileText, MessageCircleQuestion } from 'lucide-react';
+import { BookOpen, BrainCircuit, PenTool, Calendar, Settings, FileText, MessageCircleQuestion, Timer } from 'lucide-react';
 import type { SyncStatusState, ViewMode } from '../../types/vocab';
 import { SyncStatusBadge } from './SyncStatusBadge';
 
@@ -12,6 +12,9 @@ interface HeaderProps {
   onManualSync: () => void;
   onOpenSettings: () => void;
   totalCount: number;
+  /** デスクトップ版だけ: 「今日」タブ(ポモドーロ・タスク)とタイマー表示 */
+  desktopExtras?: React.ReactNode;
+  showStudyTab?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -23,6 +26,8 @@ export const Header: React.FC<HeaderProps> = ({
   onManualSync,
   onOpenSettings,
   totalCount,
+  desktopExtras,
+  showStudyTab,
 }) => {
   return (
     <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800/80 shadow-xs safe-top">
@@ -112,7 +117,22 @@ export const Header: React.FC<HeaderProps> = ({
               <MessageCircleQuestion className="w-3.5 h-3.5" />
               <span>質問応対</span>
             </button>
+            {showStudyTab && (
+              <button
+                onClick={() => onViewChange('study')}
+                className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                  currentView === 'study'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>今日</span>
+              </button>
+            )}
           </div>
+
+          {desktopExtras}
 
           {/* 同期状態バッジ */}
           <SyncStatusBadge

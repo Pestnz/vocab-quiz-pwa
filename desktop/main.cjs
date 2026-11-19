@@ -98,6 +98,66 @@ function registerIpc() {
   });
 }
 
+// ---- 手前に出し続ける、ポモドーロの小さな窓 ----
+let miniWin = null;
+const isMiniOpen = () => Boolean(miniWin && !miniWin.isDestroyed());
+
+function broadcastMiniState() {
+  const open = isMiniOpen();
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (w !== miniWin && !w.isDestroyed()) w.webContents.send('mini:state', open);
+  }
+}
+
+function openMiniWindow() {
+  if (isMiniOpen()) {
+    miniWin.show();
+    return;
+  }
+  const { screen } = require('electron');
+  const wa = screen.getPrimaryDisplay().workArea;
+  miniWin = new BrowserWindow({
+    width: 250,
+    height: 170,
+    x: wa.x + wa.width - 270,
+    y: wa.y + wa.height - 190,
+    alwaysOnTop: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    autoHideMenuBar: true,
+    title: 'タイマー',
+    backgroundColor: '#0f172a',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+  miniWin.setAlwaysOnTop(true, 'floating');
+  miniWin.setMenuBarVisibility(false);
+  miniWin.loadURL(ORIGIN + '/#pomodoro-mini');
+  miniWin.on('closed', () => {
+    miniWin = null;
+    broadcastMiniState();
+  });
+  broadcastMiniState();
+}
+
+function registerMiniIpc() {
+  ipcMain.handle('mini:open', () => {
+    openMiniWindow();
+    return true;
+  });
+  ipcMain.handle('mini:close', () => {
+    if (isMiniOpen()) miniWin.close();
+    return true;
+  });
+  ipcMain.handle('mini:isOpen', () => isMiniOpen());
+}
+
 function isInternal(url) {
   return url.startsWith(ORIGIN + '/');
 }
@@ -128,6 +188,10 @@ function createWindow() {
       if (/^https:\/\//.test(url)) shell.openExternal(url);
     }
   });
+  // 本体の窓を閉じたら、手前の小窓も閉じる(小窓だけが残って、アプリが終わらないのを防ぐ)
+  win.on('closed', () => {
+    if (isMiniOpen()) miniWin.close();
+  });
   win.loadURL(ORIGIN + '/');
   return win;
 }
@@ -138,6 +202,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     registerAppProtocol();
     registerIpc();
+    registerMiniIpc();
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

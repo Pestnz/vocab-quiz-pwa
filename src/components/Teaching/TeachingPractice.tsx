@@ -11,14 +11,13 @@ import {
 import type { Audience, Genre, PracticeAttempt, StudentLevel } from '../../types/teaching';
 import { pickTopic } from '../../services/teachingTopics';
 import { evaluateAnswer, generateQuestion } from '../../services/teachingAi';
-import { countAnsweredOn, deleteAttempt, loadAllAttempts, localDateKey, upsertAttempt } from '../../services/teachingStore';
+import { DAILY_GOAL, countAnsweredOn, deleteAttempt, loadAllAttempts, localDateKey, upsertAttempt } from '../../services/teachingStore';
 import { syncTeaching } from '../../services/teachingSync';
 import { isSyncConfigured } from '../../services/explanationSync';
 import { AiError, planFor } from '../../services/aiRouter';
 import { getStoredSettings } from '../../services/storage';
 
 const SETUP_KEY = 'teaching_setup';
-const DAILY_GOAL = 3; // Step 2 で変更できるようにする
 
 interface Setup {
   audience: Audience;

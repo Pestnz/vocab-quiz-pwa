@@ -18,6 +18,15 @@ if (window.location.hash.startsWith('#explain-pdf/')) {
       </StrictMode>,
     );
   });
+} else if (window.location.hash === '#pomodoro-mini') {
+  // デスクトップ版の、手前に出し続けるタイマーの小窓。単語帳アプリ本体(同期など)は動かさない
+  void import('./components/Study/PomodoroMini.tsx').then(({ PomodoroMini }) => {
+    root.render(
+      <StrictMode>
+        <PomodoroMini />
+      </StrictMode>,
+    );
+  });
 } else {
   root.render(
     <StrictMode>

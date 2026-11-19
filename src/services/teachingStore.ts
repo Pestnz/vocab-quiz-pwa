@@ -137,7 +137,9 @@ export function sameMonthFile(a: PracticeMonthFile, b: PracticeMonthFile): boole
 
 // ---------------- 1日の進み具合(Step 2 の目標表示でも使う) ----------------
 
-export const localDateKey = (d: Date = new Date()): string =>
+export const DAILY_GOAL = 3; // 1日の目標(問)。Step 2 で変更できるようにする
+
+export const localDateKey =(d: Date = new Date()): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** 今日(この端末の日付)に、答えまで記録した数 */

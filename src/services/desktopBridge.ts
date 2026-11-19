@@ -32,3 +32,16 @@ export function desktopPdfToFile(p: DesktopPdf): File {
   const buf = p.bytes.buffer.slice(p.bytes.byteOffset, p.bytes.byteOffset + p.bytes.byteLength) as ArrayBuffer;
   return new File([buf], p.name, { type: 'application/pdf' });
 }
+
+/** ポモドーロの小窓(デスクトップ版のみ)。ブラウザでは undefined */
+export interface DesktopMiniApi {
+  openMiniTimer: () => Promise<boolean>;
+  closeMiniTimer: () => Promise<boolean>;
+  isMiniTimerOpen: () => Promise<boolean>;
+  onMiniTimerState: (cb: (open: boolean) => void) => () => void;
+}
+
+export function getDesktopMini(): DesktopMiniApi | null {
+  const api = (window as unknown as { desktopApp?: Partial<DesktopMiniApi> & { isDesktop?: boolean } }).desktopApp;
+  return api && api.isDesktop === true && typeof api.openMiniTimer === 'function' ? (api as DesktopMiniApi) : null;
+}

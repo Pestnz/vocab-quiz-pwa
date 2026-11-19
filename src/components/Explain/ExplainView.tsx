@@ -39,6 +39,7 @@ import { docToFile } from '../../services/explanationSync';
 import { countMissingReasons } from '../../services/explainSections';
 import { usePdfPopout } from './usePdfPopout';
 import { desktopPdfToFile, getDesktop } from '../../services/desktopBridge';
+import { PomodoroPrompt } from '../Study/PomodoroPrompt';
 import type { DesktopRecentPdf } from '../../services/desktopBridge';
 import type { PopoutPatch } from '../../services/explainPopout';
 
@@ -757,6 +758,7 @@ export const ExplainView: React.FC = () => {
       </div>
 
       {view === 'work' && current && showMeta && <MetaPanel doc={current} onChange={patchDoc} />}
+      {view === 'work' && current && <PomodoroPrompt key={current.id} doc={current} />}
 
       {/* 本体 */}
       {!loaded ? (

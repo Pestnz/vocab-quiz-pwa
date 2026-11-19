@@ -41,10 +41,14 @@ import {
 import { githubSyncService } from './services/githubSync';
 import { analyzeVocabularyBatch } from './services/gemini';
 import { isDuplicateVocab } from './services/vocabUtils';
+import { getDesktop } from './services/desktopBridge';
 
 // 解説ワークベンチ(PDF.js / TipTap を含むため、開いたときだけ読み込む)
 const ExplainView = lazy(() => import('./components/Explain/ExplainView'));
 const TeachingPractice = lazy(() => import('./components/Teaching/TeachingPractice'));
+// ポモドーロ・今日のタスク・振り返り(デスクトップ版のみ)
+const StudyView = lazy(() => import('./components/Study/StudyView'));
+const TimerChip = lazy(() => import('./components/Study/TimerChip'));
 
 const PAGE_SIZE = 20;
 
@@ -722,6 +726,14 @@ export const App: React.FC = () => {
         onManualSync={() => syncWithRemote(settings, true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         totalCount={vocabList.length}
+        showStudyTab={Boolean(getDesktop())}
+        desktopExtras={
+          getDesktop() ? (
+            <Suspense fallback={null}>
+              <TimerChip onClick={() => setCurrentView('study')} />
+            </Suspense>
+          ) : undefined
+        }
       />
 
       {/* メインビュー */}
@@ -893,6 +905,10 @@ export const App: React.FC = () => {
         ) : currentView === 'teach' ? (
           <Suspense fallback={<div className="p-6 text-sm text-slate-400">質問応対練習を読み込み中…</div>}>
             <TeachingPractice />
+          </Suspense>
+        ) : currentView === 'study' && getDesktop() ? (
+          <Suspense fallback={<div className="p-6 text-sm text-slate-400">読み込み中…</div>}>
+            <StudyView dueCount={dueCount} onNavigate={setCurrentView} />
           </Suspense>
         ) : (
           <FlashcardQuiz
