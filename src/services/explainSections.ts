@@ -275,6 +275,56 @@ export function renumberSections(sections: ExamSection[]): ExamSection[] {
   return [...sections].sort(bySectionOrder).map((s, i) => (s.order === i ? s : { ...s, order: i, updatedAt: stamp }));
 }
 
+// ---------------- 大問の番号と並び順 ----------------
+
+/** 番号が「1」「2」…のような数字なら、その値。それ以外(「A」「大問1」など)は null */
+export const sectionNumberValue = (s: { number: string }): number | null => (/^\d+$/.test(s.number.trim()) ? Number(s.number.trim()) : null);
+
+/** 使われていない、いちばん小さい番号(1,2,…)。途中の大問を消したあとに追加すると、その番号が出る */
+export function nextFreeSectionNumber(sections: Array<{ number: string }>): string {
+  const used = new Set(sections.map(sectionNumberValue).filter((n): n is number => n !== null));
+  let n = 1;
+  while (used.has(n)) n++;
+  return String(n);
+}
+
+/** order を 0,1,2… に振り直して返す(順序が変わったものだけ、更新日時も更新する) */
+function reindex(arr: ExamSection[]): ExamSection[] {
+  const stamp = nowIso();
+  return arr.map((s, k) => (s.order === k ? s : { ...s, order: k, updatedAt: stamp }));
+}
+
+/** 番号が数字の大問を、番号の位置に入れる(自分より大きい番号の、すぐ前)。数字でなければ、いちばん後ろ */
+export function insertSectionByNumber(sections: ExamSection[], added: ExamSection): ExamSection[] {
+  const sorted = [...sections].sort(bySectionOrder);
+  const v = sectionNumberValue(added);
+  let idx = sorted.length;
+  if (v !== null) {
+    const i = sorted.findIndex((s) => {
+      const sv = sectionNumberValue(s);
+      return sv !== null && sv > v;
+    });
+    if (i >= 0) idx = i;
+  }
+  return reindex([...sorted.slice(0, idx), added, ...sorted.slice(idx)]);
+}
+
+/** 番号が数字の大問を、番号順に並べる。数字でない大問は、いまの順のまま後ろに置く */
+export function sortSectionsByNumber(sections: ExamSection[]): ExamSection[] {
+  const sorted = [...sections].sort(bySectionOrder);
+  const nums = sorted.filter((s) => sectionNumberValue(s) !== null);
+  const others = sorted.filter((s) => sectionNumberValue(s) === null);
+  nums.sort((a, b) => (sectionNumberValue(a) as number) - (sectionNumberValue(b) as number)); // 同じ番号は、いまの順を保つ(安定ソート)
+  return reindex([...nums, ...others]);
+}
+
+/** すでに番号順か(数字の大問が、番号の小さい順に並び、数字でない大問が後ろにある) */
+export function isSortedByNumber(sections: ExamSection[]): boolean {
+  const sorted = [...sections].sort(bySectionOrder);
+  const target = sortSectionsByNumber(sorted);
+  return sorted.every((s, i) => s.id === target[i].id);
+}
+
 // ---------------- 初期テンプレート(SPEC §11 令和7年度 千葉県 本検査 の構成) ----------------
 
 export function chibaTemplate(): ExamSection[] {

@@ -12,7 +12,11 @@ import {
   circled,
   fullLabel,
   hasAnyQuestionContent,
+  insertSectionByNumber,
+  isSortedByNumber,
   missingChoiceReasons,
+  nextFreeSectionNumber,
+  sortSectionsByNumber,
   moveQuestionInGroup,
   orderAfterGroup,
   orderedWithDepth,
@@ -50,10 +54,10 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
 
   // ---- 大問 ----
   const addSection = () => {
+    // 使われていない、いちばん小さい番号を提案し、その番号の位置に入れる(「大問1」を消して作り直すと、先頭に戻る)
     const last = sorted[sorted.length - 1];
-    const nextNumber = last && /^\d+$/.test(last.number) ? String(Number(last.number) + 1) : String(sorted.length + 1);
-    const s = createSection(last ? last.order + 1 : 0, nextNumber, 'other');
-    commit([...sections, s]);
+    const s = createSection(last ? last.order + 1 : 0, nextFreeSectionNumber(sorted), 'other');
+    commit(insertSectionByNumber(sections, s));
     setSelectedId(s.id);
   };
 
@@ -80,6 +84,10 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
     commit(renumberSections(rest), [...new Set([...deletedSectionIds, s.id])]);
     setSelectedId(null);
   };
+
+  // 番号を書き換えたあとなどに、番号順(1,2,3…)へ一度に並べ直す。数字でない大問は後ろに置く
+  const sortByNumber = () => commit(sortSectionsByNumber(sections));
+  const sortedByNumber = isSortedByNumber(sections);
 
   const moveSection = (id: string, dir: -1 | 1) => {
     const i = sorted.findIndex((s) => s.id === id);
@@ -274,6 +282,15 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
               </select>
             </label>
             <span className="flex items-center">
+              {!sortedByNumber && (
+                <button
+                  className="mr-1 px-2 py-1 rounded-md bg-amber-600/80 hover:bg-amber-500 text-[11px] text-white cursor-pointer"
+                  onClick={sortByNumber}
+                  title="大問を、番号の順(1, 2, 3…)に並べ直します"
+                >
+                  番号順に並べる
+                </button>
+              )}
               <button
                 className="p-1.5 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
                 disabled={sorted[0]?.id === selected.id}
