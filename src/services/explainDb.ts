@@ -151,13 +151,25 @@ export async function saveDoc(doc: LocalExplainDoc): Promise<void> {
   await db.put('docs', doc);
 }
 
-/** この解説で使っているPDFを、他の解説が使っていなければ削除する */
+/** この解説で使っているPDF(問題・正答表)を、どの解説も使っていなければ削除する */
 async function deleteOrphanPdf(db: IDBPDatabase<ExplainDbSchema>, pdfKey: string | null): Promise<void> {
   if (!pdfKey) return;
   const others = await db.getAll('docs');
-  if (!others.some((d) => d.pdfKey === pdfKey)) {
+  if (!others.some((d) => d.pdfKey === pdfKey || d.answerPdf?.key === pdfKey)) {
     await db.delete('pdfs', pdfKey);
   }
+}
+
+/** 保存済みの解説を見て、どこからも使われていないPDFなら削除する(正答表を外したときなど) */
+export async function deleteUnusedPdf(pdfKey: string): Promise<void> {
+  const db = await getDb();
+  await deleteOrphanPdf(db, pdfKey);
+}
+
+/** 解説を端末から消すとき、正答表のPDFも後片付けする */
+async function deleteDocPdfs(db: IDBPDatabase<ExplainDbSchema>, doc: LocalExplainDoc | undefined): Promise<void> {
+  await deleteOrphanPdf(db, doc?.pdfKey ?? null);
+  await deleteOrphanPdf(db, doc?.answerPdf?.key ?? null);
 }
 
 /** 端末内から消すだけ(同期では、GitHub側の削除に合わせるときに使う) */
@@ -165,7 +177,7 @@ export async function deleteDocLocalOnly(docId: string): Promise<void> {
   const db = await getDb();
   const doc = await db.get('docs', docId);
   await db.delete('docs', docId);
-  await deleteOrphanPdf(db, doc?.pdfKey ?? null);
+  await deleteDocPdfs(db, doc);
 }
 
 /** ユーザーが削除する操作。一度でも同期した解説は、GitHub側にも削除を伝えるための記録を残す */
@@ -174,7 +186,7 @@ export async function deleteDocWithTombstone(docId: string): Promise<void> {
   const doc = await db.get('docs', docId);
   const wasSynced = Boolean(doc && (doc.baseUpdatedAt || doc.remoteSha));
   await db.delete('docs', docId);
-  await deleteOrphanPdf(db, doc?.pdfKey ?? null);
+  await deleteDocPdfs(db, doc);
   if (wasSynced) {
     await db.put('deleted', { id: docId, deletedAt: new Date().toISOString() });
   }

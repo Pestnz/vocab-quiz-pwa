@@ -19,6 +19,7 @@ import {
   SYNCED_KEYS,
   createEmptyDoc,
   deleteDocWithTombstone,
+  deleteUnusedPdf,
   getPdf,
   listDocs,
   saveDoc,
@@ -73,6 +74,16 @@ export const ExplainView: React.FC = () => {
   const [docs, setDocs] = useState<LocalExplainDoc[]>([]);
   const [current, setCurrent] = useState<LocalExplainDoc | null>(null);
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const [answerBlob, setAnswerBlob] = useState<Blob | null>(null);
+  const [leftTab, setLeftTab] = useState<'question' | 'answer'>('question'); // 左側に出すPDF(正答表を切り替えて見る)
+  const [stacked, setStacked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('explain_answer_stacked') === '1';
+    } catch {
+      return false;
+    }
+  }); // 問題と正答表を、上下に並べて見る
+  const answerInputRef = useRef<HTMLInputElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<View>('library');
   const [saveState, setSaveState] = useState<SaveState>('saved');
@@ -169,13 +180,13 @@ export const ExplainView: React.FC = () => {
 
   // ---- 文書を開く ----
   const loadPdfFor = useCallback(async (doc: LocalExplainDoc) => {
-    if (!doc.pdfKey) {
-      setPdfBlob(null);
-      return;
-    }
-    const stored = await getPdf(doc.pdfKey);
+    const stored = doc.pdfKey ? await getPdf(doc.pdfKey) : undefined;
+    const answer = doc.answerPdf?.key ? await getPdf(doc.answerPdf.key) : undefined;
     // 読み込み中に別の文書へ切り替わっていたら捨てる
-    if (docRef.current?.id === doc.id) setPdfBlob(stored?.blob ?? null);
+    if (docRef.current?.id === doc.id) {
+      setPdfBlob(stored?.blob ?? null);
+      setAnswerBlob(answer?.blob ?? null);
+    }
   }, []);
 
   const openDoc = useCallback(
@@ -186,6 +197,8 @@ export const ExplainView: React.FC = () => {
       setCurrent(doc);
       setSaveState('saved');
       setPdfBlob(null);
+      setAnswerBlob(null);
+      setLeftTab('question');
       setEditorKey((k) => k + 1);
       setShowMeta(false);
       if (doc) {
@@ -492,6 +505,83 @@ export const ExplainView: React.FC = () => {
     }
   };
 
+  // ---- 正答表のPDF(問題とは別に、左側で切り替え・上下並べで見る。この端末だけに持つ) ----
+  const ingestAnswerFile = async (file: File) => {
+    if (!docRef.current) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      window.alert('PDFファイルを選んでください。');
+      return;
+    }
+    try {
+      const stored = await savePdf(file);
+      const old = docRef.current.answerPdf?.key;
+      const same = old === stored.key;
+      patchDoc({
+        answerPdf: {
+          key: stored.key,
+          fileName: stored.fileName,
+          fileSize: stored.fileSize,
+          page: same ? docRef.current.answerPdf?.page ?? 1 : 1,
+          zoom: same ? docRef.current.answerPdf?.zoom ?? 0.8 : 0.8,
+          spreadSide: same ? docRef.current.answerPdf?.spreadSide ?? 'off' : 'off',
+          spreadRatio: 0.5,
+        },
+      });
+      setAnswerBlob(stored.blob);
+      setLeftTab('answer');
+      if (old && !same) {
+        await flush();
+        await deleteUnusedPdf(old);
+      }
+    } catch (err) {
+      console.error('Failed to store answer PDF', err);
+      window.alert('正答表のPDFをこの端末に保存できませんでした(保存容量を確認してください)。');
+    }
+  };
+
+  const pickAnswerPdf = async () => {
+    const desktop = getDesktop();
+    if (!desktop) {
+      answerInputRef.current?.click();
+      return;
+    }
+    try {
+      const picked = await desktop.pickPdf();
+      if (picked) await ingestAnswerFile(desktopPdfToFile(picked));
+    } catch (err) {
+      console.error('Failed to open answer PDF', err);
+      window.alert('正答表のPDFを開けませんでした。');
+    }
+  };
+
+  const handleAnswerFileChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) await ingestAnswerFile(file);
+  };
+
+  const removeAnswerPdf = async () => {
+    const old = docRef.current?.answerPdf?.key;
+    if (!old) return;
+    if (!window.confirm('この解説から、正答表のPDFを外しますか?(解説の内容は消えません)')) return;
+    patchDoc({ answerPdf: null });
+    setAnswerBlob(null);
+    setLeftTab('question');
+    await flush();
+    await deleteUnusedPdf(old);
+  };
+
+  const toggleStacked = () => {
+    setStacked((v) => {
+      try {
+        localStorage.setItem('explain_answer_stacked', v ? '0' : '1');
+      } catch {
+        /* 覚えられなくても、今回は切り替わる */
+      }
+      return !v;
+    });
+  };
+
   const handleEditorChange = useCallback(
     (content: JSONContent) => patchDoc({ content }),
     [patchDoc]
@@ -602,6 +692,93 @@ export const ExplainView: React.FC = () => {
     />
   ) : null;
 
+  // 正答表のPDF(問題と同じビューア。ページ・拡大などの表示状態は、問題とは別に持つ)
+  const ans = current?.answerPdf ?? null;
+  const answerPane =
+    current && ans ? (
+      <PdfViewer
+        key={`${current.id}:${ans.key}:${answerBlob ? 'blob' : 'none'}`}
+        blob={answerBlob}
+        missingFileName={answerBlob ? null : ans.fileName}
+        page={ans.page}
+        zoom={ans.zoom}
+        spreadSide={ans.spreadSide}
+        spreadRatio={ans.spreadRatio}
+        onPageChange={(p) => patchDoc({ answerPdf: { ...ans, page: p } })}
+        onZoomChange={(z) => patchDoc({ answerPdf: { ...ans, zoom: z } })}
+        onSpreadSideChange={(s: SpreadSide) => patchDoc({ answerPdf: { ...ans, spreadSide: s } })}
+        onSpreadRatioChange={(r) => patchDoc({ answerPdf: { ...ans, spreadRatio: r } })}
+        onPickFile={() => void pickAnswerPdf()}
+        onCrop={setCrop}
+      />
+    ) : null;
+
+  const tabBtnCls = (on: boolean) =>
+    `px-3 py-1.5 text-xs cursor-pointer ${on ? 'text-emerald-400 border-b-2 border-emerald-500' : 'text-slate-400 hover:text-slate-200'}`;
+
+  // 左側: 問題のPDF。正答表を足すと「問題 | 正答表」の切り替え(または上下に並べる)になる
+  const leftPane = current ? (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex items-center border-b border-slate-800 bg-slate-900 shrink-0 overflow-x-auto">
+        <button className={tabBtnCls(!ans || stacked || leftTab === 'question')} onClick={() => setLeftTab('question')} disabled={stacked && Boolean(ans)}>
+          問題
+        </button>
+        {ans ? (
+          <>
+            <button className={tabBtnCls(!stacked && leftTab === 'answer')} onClick={() => setLeftTab('answer')} disabled={stacked}>
+              正答表
+            </button>
+            <button
+              className={`ml-1 px-2 py-1 rounded text-[11px] cursor-pointer border ${
+                stacked ? 'bg-emerald-700 border-emerald-600 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+              }`}
+              onClick={toggleStacked}
+              title="問題と正答表を、上下に並べて同時に見ます"
+            >
+              上下に並べる
+            </button>
+            <span className="ml-auto flex items-center gap-1 pr-2">
+              <button
+                className="px-2 py-1 rounded text-[11px] bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700 cursor-pointer"
+                onClick={() => void pickAnswerPdf()}
+                title={`いまの正答表: ${ans.fileName}(押すと、別のPDFに差し替えます)`}
+              >
+                差し替え
+              </button>
+              <button
+                className="px-2 py-1 rounded text-[11px] bg-slate-800 border border-slate-700 text-slate-300 hover:text-rose-300 hover:bg-slate-700 cursor-pointer"
+                onClick={() => void removeAnswerPdf()}
+                title="この解説から、正答表のPDFを外す"
+              >
+                外す
+              </button>
+            </span>
+          </>
+        ) : (
+          <button
+            className="ml-auto mr-2 px-2 py-1 rounded text-[11px] bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 cursor-pointer"
+            onClick={() => void pickAnswerPdf()}
+            title="正答表のPDFを、問題とは別に表示します(この端末だけ。GitHubには送りません)"
+          >
+            + 正答表のPDFを開く
+          </button>
+        )}
+      </div>
+      <div className="flex-1 min-h-0 flex flex-col">
+        {ans && stacked ? (
+          <>
+            <div className="flex-1 min-h-0 border-b-2 border-slate-600">{pdfPane}</div>
+            <div className="flex-1 min-h-0">{answerPane}</div>
+          </>
+        ) : ans && leftTab === 'answer' ? (
+          answerPane
+        ) : (
+          pdfPane
+        )}
+      </div>
+    </div>
+  ) : null;
+
   const layout = normalizeLayout(current?.layout);
 
   const editorMode = current?.editorMode ?? 'free';
@@ -667,6 +844,7 @@ export const ExplainView: React.FC = () => {
   return (
     <div className="flex flex-col w-full" style={{ height: 'calc(100dvh - 5.5rem)' }}>
       <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleFileChosen} />
+      <input ref={answerInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleAnswerFileChosen} />
 
       {aiPanelOpen && (
         <AiStatusPanel
@@ -803,12 +981,12 @@ export const ExplainView: React.FC = () => {
               </button>
             ))}
           </div>
-          <div className="flex-1 min-h-0">{tab === 'pdf' ? pdfPane : editorPane}</div>
+          <div className="flex-1 min-h-0">{tab === 'pdf' ? leftPane : editorPane}</div>
         </div>
       ) : (
         <div ref={splitContainerRef} className="flex-1 min-h-0 flex">
           <div style={{ width: `${ratio * 100}%` }} className="min-w-0 h-full">
-            {pdfPane}
+            {leftPane}
           </div>
           <div
             role="separator"

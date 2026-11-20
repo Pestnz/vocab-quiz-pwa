@@ -121,6 +121,17 @@ export interface ExamSection {
  * 「同期する項目」(タイトル・メタ情報・本文・印刷設定・PDFの照合情報)と、
  * 「端末ごとの表示状態」(ページ位置・拡大率など)、「同期の記録」に分かれる。
  */
+/** 正答表のPDFと、その表示状態。PDF本体は pdfs に、解説のPDFと同じ形で保存する */
+export interface AnswerPdfView {
+  key: string;
+  fileName: string;
+  fileSize: number;
+  page: number;
+  zoom: number;
+  spreadSide: SpreadSide;
+  spreadRatio: number;
+}
+
 export interface LocalExplainDoc {
   id: string;
   title: string;
@@ -147,6 +158,7 @@ export interface LocalExplainDoc {
   spreadSide: SpreadSide;
   splitRatio: number; // 画面左(PDF)の幅の割合 (0.25〜0.75)
   editorMode?: 'free' | 'sections'; // 右側の表示(自由記述 / 大問)。省略時は自由記述
+  answerPdf?: AnswerPdfView | null; // 問題とは別に表示する、正答表のPDF(この端末だけ。同期しない)
 
   // --- 日時・同期の記録 ---
   createdAt: string;
