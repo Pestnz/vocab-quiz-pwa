@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { StudySettings, TimerState } from '../types/study';
+import type { BlockSchedule, StudySettings, TimerState } from '../types/study';
 import { isRunning, loadSettings, useTimer } from './pomodoro';
-import { getDesktopFocus } from './desktopBridge';
+import { getDesktopFocus, getDesktopPrefs } from './desktopBridge';
 
 /**
  * 集中のための、アプリの起動ブロック(デスクトップ版・Windows)。
@@ -23,13 +23,38 @@ export interface BlockEvent {
   at: string; // ISO
 }
 
-/** いまブロックすべきか(純粋な判定) */
-export function shouldBlock(st: StudySettings, timer: TimerState, pausedUntil: number, now: number): boolean {
-  if (!st.blockEnabled || st.blockNames.length === 0) return false;
-  if (pausedUntil > now) return false;
-  if (st.blockMode === 'always') return true;
-  return timer.phase === 'work' && isRunning(timer);
+const minutesOf = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+
+/** 時間帯の中か。開始 ≦ 時刻 < 終了。終了が開始より前なら、日をまたぐ(曜日は「開始した日」で数える)。開始 = 終了 は、空の時間帯 */
+export function inSchedule(sc: BlockSchedule, nowMs: number): boolean {
+  if (!sc.enabled || sc.days.length === 0) return false;
+  const d = new Date(nowMs);
+  const t = d.getHours() * 60 + d.getMinutes();
+  const s = minutesOf(sc.start);
+  const e = minutesOf(sc.end);
+  if (s === e) return false;
+  const today = d.getDay();
+  const yesterday = (today + 6) % 7;
+  if (s < e) return t >= s && t < e && sc.days.includes(today);
+  return (t >= s && sc.days.includes(today)) || (t < e && sc.days.includes(yesterday));
 }
+
+export type BlockReason = 'always' | 'work' | 'schedule';
+
+/** いまブロックすべきなら、その理由(純粋な判定)。作業中・常時・時間帯のどれかに当てはまれば閉じる */
+export function blockReason(st: StudySettings, timer: TimerState, pausedUntil: number, now: number): BlockReason | null {
+  if (!st.blockEnabled || st.blockNames.length === 0) return null;
+  if (pausedUntil > now) return null;
+  if (st.blockMode === 'always') return 'always';
+  if (timer.phase === 'work' && isRunning(timer)) return 'work';
+  if (inSchedule(st.blockSchedule, now)) return 'schedule';
+  return null;
+}
+
+export const shouldBlock = (st: StudySettings, timer: TimerState, pausedUntil: number, now: number): boolean => blockReason(st, timer, pausedUntil, now) !== null;
 
 export function getPausedUntil(): number {
   try {
@@ -108,6 +133,7 @@ export const blockLabel = labelOf;
 export interface FocusInfo {
   settings: StudySettings;
   active: boolean; // いま、ブロックが働いている
+  reason: BlockReason | null; // 働いている理由
   pausedUntil: number; // 一時解除の終わる時刻(0 = 解除していない)
   failed: string[]; // 閉じられなかったアプリ
 }
@@ -138,7 +164,7 @@ export function useFocusInfo(): FocusInfo {
     };
   }, []);
 
-  return { settings, failed, pausedUntil: pausedUntil > now ? pausedUntil : 0, active: shouldBlock(settings, timer, pausedUntil, now) };
+  return { settings, failed, pausedUntil: pausedUntil > now ? pausedUntil : 0, active: shouldBlock(settings, timer, pausedUntil, now), reason: blockReason(settings, timer, pausedUntil, now) };
 }
 
 /**
@@ -178,6 +204,9 @@ export function useFocusBlockEngine(): { supported: boolean | null } {
         /* 通知が出せなくても、ブロックは働く */
       }
     });
+    const offTray = getDesktopPrefs()?.onTrayCommand((cmd) => {
+      if (cmd === 'pause-focus') pauseBlockFor(10);
+    });
     const offFailed = api.onFocusFailed((e) => {
       const cur = getFailedNames();
       if (!cur.includes(e.name)) setFailedNames([...cur, e.name]);
@@ -185,6 +214,7 @@ export function useFocusBlockEngine(): { supported: boolean | null } {
     return () => {
       offBlocked();
       offFailed();
+      offTray?.();
       setFailedNames([]);
       void api.setFocusBlock(false, []); // この画面が閉じられるとき、ブロックをやめる
     };

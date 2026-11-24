@@ -23,6 +23,14 @@ contextBridge.exposeInMainWorld('desktopApp', {
     ipcRenderer.on('focus:failed', handler);
     return () => ipcRenderer.removeListener('focus:failed', handler);
   },
+  // 常駐(トレイ)・自動起動の設定と、トレイメニューからの操作
+  getAppPrefs: () => ipcRenderer.invoke('app:getPrefs'),
+  setAppPrefs: (prefs) => ipcRenderer.invoke('app:setPrefs', prefs),
+  onTrayCommand: (cb) => {
+    const handler = (_e, cmd) => cb(String(cmd));
+    ipcRenderer.on('tray:cmd', handler);
+    return () => ipcRenderer.removeListener('tray:cmd', handler);
+  },
   onMiniTimerState: (cb) => {
     const handler = (_e, open) => cb(Boolean(open));
     ipcRenderer.on('mini:state', handler);

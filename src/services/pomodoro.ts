@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore, useState } from 'react';
 import { DEFAULT_STUDY_SETTINGS, IDLE_TIMER } from '../types/study';
-import type { PomodoroSession, StudyRef, StudySettings, TimerState } from '../types/study';
+import type { BlockSchedule, PomodoroSession, StudyRef, StudySettings, TimerState } from '../types/study';
 import { putSession } from './studyDb';
 
 /**
@@ -33,6 +33,21 @@ export function cleanExeNames(list: unknown[]): string[] {
   return [...out].slice(0, 20);
 }
 
+/** 'HH:MM'(0:00〜23:59)だけを通す。それ以外は、既定値 */
+export function cleanTime(v: unknown, fallback: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v ?? '').trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h <= 23 && min <= 59 ? `${String(h).padStart(2, '0')}:${m[2]}` : fallback;
+}
+
+export function normalizeSchedule(raw: Partial<BlockSchedule> | null | undefined): BlockSchedule {
+  const d = DEFAULT_STUDY_SETTINGS.blockSchedule;
+  const days = Array.isArray(raw?.days) ? [...new Set(raw.days.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : d.days;
+  return { enabled: raw?.enabled === true, start: cleanTime(raw?.start, d.start), end: cleanTime(raw?.end, d.end), days };
+}
+
 export function normalizeSettings(raw: Partial<StudySettings> | null | undefined): StudySettings {
   const d = DEFAULT_STUDY_SETTINGS;
   return {
@@ -46,6 +61,7 @@ export function normalizeSettings(raw: Partial<StudySettings> | null | undefined
     blockEnabled: typeof raw?.blockEnabled === 'boolean' ? raw.blockEnabled : d.blockEnabled,
     blockMode: raw?.blockMode === 'always' ? 'always' : 'work',
     blockNames: Array.isArray(raw?.blockNames) ? cleanExeNames(raw.blockNames) : d.blockNames,
+    blockSchedule: normalizeSchedule(raw?.blockSchedule),
   };
 }
 

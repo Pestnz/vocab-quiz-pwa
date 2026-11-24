@@ -252,10 +252,16 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({ dueCount, onNavigate }) 
             ) : focus.active ? (
               <span className="text-amber-300">
                 {focus.settings.blockNames.map(blockLabel).filter((v, i, a) => a.indexOf(v) === i).join('・')}の起動をブロック中
+                {focus.reason === 'schedule'
+                  ? `(時間帯 ${focus.settings.blockSchedule.start}〜${focus.settings.blockSchedule.end})`
+                  : focus.reason === 'work'
+                    ? '(作業中)'
+                    : '(常時)'}
               </span>
             ) : (
               <span className="text-slate-300">
                 待機中({focus.settings.blockMode === 'work' ? '作業を始めると、' : ''}
+                {focus.settings.blockSchedule.enabled ? `時間帯(${focus.settings.blockSchedule.start}〜${focus.settings.blockSchedule.end})になると、` : ''}
                 {focus.settings.blockNames.map(blockLabel).filter((v, i, a) => a.indexOf(v) === i).join('・')}の起動をブロックします)
               </span>
             )}

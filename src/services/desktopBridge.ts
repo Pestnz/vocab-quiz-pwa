@@ -57,3 +57,21 @@ export function getDesktopFocus(): DesktopFocusApi | null {
   const api = (window as unknown as { desktopApp?: Partial<DesktopFocusApi> & { isDesktop?: boolean } }).desktopApp;
   return api && api.isDesktop === true && typeof api.setFocusBlock === 'function' ? (api as DesktopFocusApi) : null;
 }
+
+/** 常駐(トレイ)・自動起動の設定(デスクトップ版のみ) */
+export interface AppPrefs {
+  closeToTray: boolean;
+  openAtLogin: boolean;
+  loginSupported: boolean; // インストール版のWindowsだけ、自動起動を設定できる
+}
+
+export interface DesktopPrefsApi {
+  getAppPrefs: () => Promise<AppPrefs>;
+  setAppPrefs: (prefs: Partial<Pick<AppPrefs, 'closeToTray' | 'openAtLogin'>>) => Promise<AppPrefs>;
+  onTrayCommand: (cb: (cmd: string) => void) => () => void;
+}
+
+export function getDesktopPrefs(): DesktopPrefsApi | null {
+  const api = (window as unknown as { desktopApp?: Partial<DesktopPrefsApi> & { isDesktop?: boolean } }).desktopApp;
+  return api && api.isDesktop === true && typeof api.getAppPrefs === 'function' ? (api as DesktopPrefsApi) : null;
+}

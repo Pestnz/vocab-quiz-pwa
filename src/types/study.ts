@@ -50,6 +50,15 @@ export interface StudySettings {
   blockEnabled: boolean;
   blockMode: 'work' | 'always'; // 作業中だけ / このアプリを開いている間ずっと
   blockNames: string[]; // 閉じる実行ファイル名(例: steam.exe)
+  blockSchedule: BlockSchedule; // 時間帯でのブロック(作業中のブロックと、どちらか当てはまれば閉じる)
+}
+
+/** 時間帯でのブロック。日をまたぐ指定(22:00〜06:00)もできる */
+export interface BlockSchedule {
+  enabled: boolean;
+  start: string; // 'HH:MM'
+  end: string; // 'HH:MM'
+  days: number[]; // 有効な曜日(0 = 日曜 … 6 = 土曜)。日をまたぐ指定では、開始した日の曜日
 }
 
 export const DEFAULT_STUDY_SETTINGS: StudySettings = {
@@ -63,6 +72,7 @@ export const DEFAULT_STUDY_SETTINGS: StudySettings = {
   blockEnabled: false, // 初期は無効。設定で自分で有効にする
   blockMode: 'work',
   blockNames: ['steam.exe', 'steamwebhelper.exe'],
+  blockSchedule: { enabled: false, start: '08:00', end: '22:00', days: [0, 1, 2, 3, 4, 5, 6] },
 };
 
 export type TimerPhase = 'idle' | 'work' | 'break';
