@@ -46,6 +46,10 @@ export interface StudySettings {
   autoStartNext: boolean; // 作業と休憩を、自動で切り替える
   sound: boolean;
   notify: boolean;
+  // 集中のための、アプリの起動ブロック(デスクトップ版・Windows)
+  blockEnabled: boolean;
+  blockMode: 'work' | 'always'; // 作業中だけ / このアプリを開いている間ずっと
+  blockNames: string[]; // 閉じる実行ファイル名(例: steam.exe)
 }
 
 export const DEFAULT_STUDY_SETTINGS: StudySettings = {
@@ -56,6 +60,9 @@ export const DEFAULT_STUDY_SETTINGS: StudySettings = {
   autoStartNext: true,
   sound: true,
   notify: true,
+  blockEnabled: false, // 初期は無効。設定で自分で有効にする
+  blockMode: 'work',
+  blockNames: ['steam.exe', 'steamwebhelper.exe'],
 };
 
 export type TimerPhase = 'idle' | 'work' | 'break';

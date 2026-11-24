@@ -11,6 +11,18 @@ contextBridge.exposeInMainWorld('desktopApp', {
   openMiniTimer: () => ipcRenderer.invoke('mini:open'),
   closeMiniTimer: () => ipcRenderer.invoke('mini:close'),
   isMiniTimerOpen: () => ipcRenderer.invoke('mini:isOpen'),
+  // 集中のための、アプリの起動ブロック(Windows)
+  setFocusBlock: (active, names) => ipcRenderer.invoke('focus:set', { active, names }),
+  onFocusBlocked: (cb) => {
+    const handler = (_e, info) => cb(info);
+    ipcRenderer.on('focus:blocked', handler);
+    return () => ipcRenderer.removeListener('focus:blocked', handler);
+  },
+  onFocusFailed: (cb) => {
+    const handler = (_e, info) => cb(info);
+    ipcRenderer.on('focus:failed', handler);
+    return () => ipcRenderer.removeListener('focus:failed', handler);
+  },
   onMiniTimerState: (cb) => {
     const handler = (_e, open) => cb(Boolean(open));
     ipcRenderer.on('mini:state', handler);

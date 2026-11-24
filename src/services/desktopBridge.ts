@@ -45,3 +45,15 @@ export function getDesktopMini(): DesktopMiniApi | null {
   const api = (window as unknown as { desktopApp?: Partial<DesktopMiniApi> & { isDesktop?: boolean } }).desktopApp;
   return api && api.isDesktop === true && typeof api.openMiniTimer === 'function' ? (api as DesktopMiniApi) : null;
 }
+
+/** 集中のための、アプリの起動ブロック(デスクトップ版・Windows)。ブラウザでは null */
+export interface DesktopFocusApi {
+  setFocusBlock: (active: boolean, names: string[]) => Promise<{ supported: boolean; names: string[]; active: boolean }>;
+  onFocusBlocked: (cb: (info: { name: string; at: string }) => void) => () => void;
+  onFocusFailed: (cb: (info: { name: string }) => void) => () => void;
+}
+
+export function getDesktopFocus(): DesktopFocusApi | null {
+  const api = (window as unknown as { desktopApp?: Partial<DesktopFocusApi> & { isDesktop?: boolean } }).desktopApp;
+  return api && api.isDesktop === true && typeof api.setFocusBlock === 'function' ? (api as DesktopFocusApi) : null;
+}

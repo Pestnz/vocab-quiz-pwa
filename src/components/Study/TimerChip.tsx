@@ -1,5 +1,6 @@
 import React from 'react';
-import { Timer } from 'lucide-react';
+import { Lock, Timer } from 'lucide-react';
+import { useFocusBlockEngine, useFocusInfo } from '../../services/focusBlock';
 import { formatClock, isRunning, remainingAt, useNow, useTimer, useTimerEngine } from '../../services/pomodoro';
 
 /**
@@ -8,6 +9,8 @@ import { formatClock, isRunning, remainingAt, useNow, useTimer, useTimerEngine }
  */
 export const TimerChip: React.FC<{ onClick: () => void }> = ({ onClick }) => {
   useTimerEngine(true);
+  useFocusBlockEngine(); // 集中のためのアプリ起動ブロック(設定で有効にしたときだけ働く)
+  const focus = useFocusInfo();
   const s = useTimer();
   const now = useNow(1000);
   const running = isRunning(s);
@@ -22,6 +25,7 @@ export const TimerChip: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     >
       <Timer className={`w-3.5 h-3.5 ${running ? 'animate-pulse' : ''}`} />
       {active ? formatClock(remainingAt(s, now)) : '--:--'}
+      {focus.active && <Lock className="w-3 h-3 text-amber-300" aria-label="アプリの起動をブロック中" />}
     </button>
   );
 };

@@ -5,6 +5,7 @@ import type { PracticeAttempt } from '../../types/teaching';
 import { deleteSession, listAllSessions, listAllTasks } from '../../services/studyDb';
 import { addDays, dateKeyOf, summarizeSessions, summarizeTasks, summarizeTeaching, weekDays, weekStartKey } from '../../services/studyStats';
 import { loadAllAttempts } from '../../services/teachingStore';
+import { blockLabel, countBlocks, loadBlockLog } from '../../services/focusBlock';
 
 const DOW = ['月', '火', '水', '木', '金', '土', '日'];
 
@@ -63,6 +64,13 @@ export const ReviewPanel: React.FC = () => {
     [sessions, days]
   );
 
+  const blockLog = useMemo(() => loadBlockLog(), []);
+  const blocks = useMemo(() => {
+    const from = new Date(`${start}T00:00:00`).getTime();
+    const merged = new Map<string, number>();
+    for (const b of countBlocks(blockLog, from, from + 7 * 86_400_000).byName) merged.set(blockLabel(b.name), (merged.get(blockLabel(b.name)) ?? 0) + b.count);
+    return { total: [...merged.values()].reduce((n, c) => n + c, 0), byName: [...merged.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count) };
+  }, [blockLog, start]);
   const diff = week.focusMin - prev.focusMin;
   const bestHour = week.hours.reduce((bi, v, i, a) => (v > a[bi] ? i : bi), 0);
   const hourBlocks = useMemo(() => Array.from({ length: 24 }, (_, h) => ({ label: h % 3 === 0 ? String(h) : '', value: week.hours[h] })), [week.hours]);
@@ -136,6 +144,15 @@ export const ReviewPanel: React.FC = () => {
         </h4>
         <Bars items={hourBlocks} color="bg-violet-500" height={60} />
       </section>
+
+      {blocks.total > 0 && (
+        <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-1">
+          <h4 className="text-xs font-semibold text-slate-200">集中モードで閉じたアプリ</h4>
+          <p className="text-xs text-slate-300">
+            この週 {blocks.total}回({blocks.byName.map((b) => `${b.name} ${b.count}回`).join(' / ')})
+          </p>
+        </section>
+      )}
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-2">
         <h4 className="text-xs font-semibold text-slate-200">質問応対(同じ週)</h4>

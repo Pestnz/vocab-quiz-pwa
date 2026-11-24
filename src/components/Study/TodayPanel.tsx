@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRightCircle, BrainCircuit, CheckSquare, MessageCircleQuestion, Pause, PictureInPicture2, Play, Plus, SkipForward, Square, Trash2 } from 'lucide-react';
+import { ArrowRightCircle, BrainCircuit, CheckSquare, Lock, ShieldOff, MessageCircleQuestion, Pause, PictureInPicture2, Play, Plus, SkipForward, Square, Trash2 } from 'lucide-react';
 import type { PomodoroSession, StudyTask } from '../../types/study';
 import type { LocalExplainDoc } from '../../types/explain';
 import type { ViewMode } from '../../types/vocab';
@@ -20,7 +20,8 @@ import { deleteTask, listAllSessions, listAllTasks, putTask } from '../../servic
 import { buildCandidates, dateKeyOf } from '../../services/studyStats';
 import { listDocs } from '../../services/explainDb';
 import { DAILY_GOAL, countAnsweredOn, loadAllAttempts, localDateKey } from '../../services/teachingStore';
-import { getDesktopMini } from '../../services/desktopBridge';
+import { getDesktopFocus, getDesktopMini } from '../../services/desktopBridge';
+import { blockLabel, pauseBlockFor, useFocusInfo } from '../../services/focusBlock';
 
 interface TodayPanelProps {
   dueCount: number;
@@ -47,6 +48,7 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({ dueCount, onNavigate }) 
   const [miniOpen, setMiniOpen] = useState(false);
   const today = dateKeyOf(new Date(now));
   const settings = loadSettings();
+  const focus = useFocusInfo();
 
   const reload = useCallback(async () => {
     const [allTasks, allSessions, allDocs] = await Promise.all([listAllTasks(), listAllSessions(), listDocs().catch(() => [])]);
@@ -236,6 +238,56 @@ export const TodayPanel: React.FC<TodayPanelProps> = ({ dueCount, onNavigate }) 
           </div>
         )}
       </section>
+
+      {/* 集中モード(アプリの起動ブロック) */}
+      {getDesktopFocus() && (
+        <section className="rounded-lg border border-slate-800 bg-slate-900/60 px-4 py-3 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Lock className={`w-4 h-4 ${focus.active ? 'text-amber-300' : 'text-slate-500'}`} />
+            <span className="font-semibold text-slate-100">集中モード</span>
+            {!focus.settings.blockEnabled ? (
+              <span className="text-slate-400">オフです(「設定」タブで、閉じたいアプリを決めて、有効にできます)</span>
+            ) : focus.pausedUntil > 0 ? (
+              <span className="text-sky-300">一時解除中(あと{Math.max(1, Math.ceil((focus.pausedUntil - now) / 60000))}分)</span>
+            ) : focus.active ? (
+              <span className="text-amber-300">
+                {focus.settings.blockNames.map(blockLabel).filter((v, i, a) => a.indexOf(v) === i).join('・')}の起動をブロック中
+              </span>
+            ) : (
+              <span className="text-slate-300">
+                待機中({focus.settings.blockMode === 'work' ? '作業を始めると、' : ''}
+                {focus.settings.blockNames.map(blockLabel).filter((v, i, a) => a.indexOf(v) === i).join('・')}の起動をブロックします)
+              </span>
+            )}
+            {focus.settings.blockEnabled && (
+              <span className="ml-auto flex items-center gap-1">
+                {focus.pausedUntil > 0 ? (
+                  <button className={btnGray} onClick={() => pauseBlockFor(0)}>
+                    <Lock className="w-3.5 h-3.5" />
+                    ブロックを再開
+                  </button>
+                ) : (
+                  <button
+                    className={btnGray}
+                    onClick={() => {
+                      if (window.confirm('集中モードを10分だけ止めますか?(10分たつと、自動でブロックに戻ります)')) pauseBlockFor(10);
+                    }}
+                    title="どうしても必要なときの、一時解除(10分)"
+                  >
+                    <ShieldOff className="w-3.5 h-3.5" />
+                    10分だけ解除
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+          {focus.failed.length > 0 && (
+            <p className="text-[11px] text-rose-300">
+              {focus.failed.map(blockLabel).join('・')}を閉じられませんでした。管理者権限で動いているアプリは、閉じられないことがあります。
+            </p>
+          )}
+        </section>
+      )}
 
       {/* 今日のタスク */}
       <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-3">

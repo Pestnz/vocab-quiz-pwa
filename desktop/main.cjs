@@ -158,6 +158,98 @@ function registerMiniIpc() {
   ipcMain.handle('mini:isOpen', () => isMiniOpen());
 }
 
+// ---- 集中のための、アプリの起動ブロック(Windows) ----
+// 画面側(タイマー)が「いまブロックする」と伝えている間だけ、指定された実行ファイル名のプロセスを閉じる。
+// - 閉じるのは、画面側から渡された名前(英数字・_・-・. の .exe)に完全一致するプロセスだけ
+// - 画面側からの合図が一定時間途切れたら(アプリの異常終了など)、自動でブロックをやめる
+const FOCUS_CHECK_MS = 3000;
+const FOCUS_LEASE_MS = 20000;
+let focusNames = [];
+let focusActive = false;
+let focusTimer = null;
+let focusLastUpdate = 0;
+const focusFailed = new Set(); // 閉じられなかった名前(同じ案内を何度も出さない)
+
+function sanitizeExeNames(list) {
+  const out = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    const n = String(raw).trim().toLowerCase();
+    if (/^[a-z0-9_.-]{1,64}\.exe$/.test(n)) out.add(n);
+  }
+  return [...out].slice(0, 20);
+}
+
+function listRunningProcessNames() {
+  return new Promise((resolve) => {
+    require('node:child_process').execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return resolve(new Set());
+      const names = new Set();
+      for (const line of String(stdout).split(/\r?\n/)) {
+        const m = /^"([^"]+)"/.exec(line);
+        if (m) names.add(m[1].toLowerCase());
+      }
+      resolve(names);
+    });
+  });
+}
+
+function killByName(name) {
+  return new Promise((resolve) => {
+    require('node:child_process').execFile('taskkill', ['/F', '/IM', name], { windowsHide: true }, (err) => resolve(!err));
+  });
+}
+
+function sendToAppWindows(channel, payload) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (w !== miniWin && !w.isDestroyed()) w.webContents.send(channel, payload);
+  }
+}
+
+async function focusCheck() {
+  if (!focusActive || focusNames.length === 0) return;
+  const running = await listRunningProcessNames();
+  for (const name of focusNames.filter((n) => running.has(n))) {
+    const ok = await killByName(name);
+    if (ok) {
+      focusFailed.delete(name);
+      sendToAppWindows('focus:blocked', { name, at: new Date().toISOString() });
+    } else if (!focusFailed.has(name)) {
+      focusFailed.add(name);
+      sendToAppWindows('focus:failed', { name });
+    }
+  }
+}
+
+function focusEnsureTimer() {
+  if (focusActive && !focusTimer) {
+    focusTimer = setInterval(() => {
+      if (Date.now() - focusLastUpdate > FOCUS_LEASE_MS) {
+        focusActive = false;
+        focusEnsureTimer();
+        return;
+      }
+      void focusCheck();
+    }, FOCUS_CHECK_MS);
+  } else if (!focusActive && focusTimer) {
+    clearInterval(focusTimer);
+    focusTimer = null;
+  }
+}
+
+function registerFocusIpc() {
+  ipcMain.handle('focus:set', (_e, arg) => {
+    const supported = process.platform === 'win32';
+    focusNames = sanitizeExeNames(arg && arg.names);
+    const wasActive = focusActive;
+    focusActive = supported && Boolean(arg && arg.active) && focusNames.length > 0;
+    focusLastUpdate = Date.now();
+    if (!focusActive) focusFailed.clear();
+    focusEnsureTimer();
+    if (focusActive && !wasActive) void focusCheck(); // 始めた時点で起動していれば、すぐ閉じる
+    return { supported, names: focusNames, active: focusActive };
+  });
+}
+
 function isInternal(url) {
   return url.startsWith(ORIGIN + '/');
 }
@@ -203,6 +295,7 @@ if (!app.requestSingleInstanceLock()) {
     registerAppProtocol();
     registerIpc();
     registerMiniIpc();
+    registerFocusIpc();
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

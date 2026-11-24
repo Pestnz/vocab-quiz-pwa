@@ -23,6 +23,16 @@ const clampInt = (v: unknown, lo: number, hi: number, fb: number): number => {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fb;
 };
 
+/** 実行ファイル名(英数字・_・-・. の .exe)だけを残す。小文字にそろえ、重複と多すぎるものは除く */
+export function cleanExeNames(list: unknown[]): string[] {
+  const out = new Set<string>();
+  for (const raw of list) {
+    const n = String(raw).trim().toLowerCase();
+    if (/^[a-z0-9_.-]{1,64}.exe$/.test(n)) out.add(n);
+  }
+  return [...out].slice(0, 20);
+}
+
 export function normalizeSettings(raw: Partial<StudySettings> | null | undefined): StudySettings {
   const d = DEFAULT_STUDY_SETTINGS;
   return {
@@ -33,6 +43,9 @@ export function normalizeSettings(raw: Partial<StudySettings> | null | undefined
     autoStartNext: typeof raw?.autoStartNext === 'boolean' ? raw.autoStartNext : d.autoStartNext,
     sound: typeof raw?.sound === 'boolean' ? raw.sound : d.sound,
     notify: typeof raw?.notify === 'boolean' ? raw.notify : d.notify,
+    blockEnabled: typeof raw?.blockEnabled === 'boolean' ? raw.blockEnabled : d.blockEnabled,
+    blockMode: raw?.blockMode === 'always' ? 'always' : 'work',
+    blockNames: Array.isArray(raw?.blockNames) ? cleanExeNames(raw.blockNames) : d.blockNames,
   };
 }
 
@@ -48,6 +61,7 @@ export function loadSettings(): StudySettings {
 export function saveSettings(s: StudySettings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(s)));
+    window.dispatchEvent(new Event('study-settings-changed'));
   } catch {
     /* 保存できなくても、画面では使える */
   }
