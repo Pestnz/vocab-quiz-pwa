@@ -823,6 +823,8 @@ export const ExplainView: React.FC = () => {
             sections={current.sections}
             deletedSectionIds={current.deletedSectionIds}
             getLatest={() => docRef.current ?? current}
+            pdf={pdfBlob}
+            pdfIsSpread={current.spreadSide !== 'off'}
             onChange={(next) => patchDoc(next)}
           />
         )}

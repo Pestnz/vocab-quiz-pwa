@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, LayoutTemplate } from 'lucide-react';
+import { Plus, Trash2, ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, LayoutTemplate, ScanText } from 'lucide-react';
 import type { ExamSection, Question, SectionKind } from '../../types/explain';
 import {
   SECTION_KINDS,
@@ -26,6 +26,8 @@ import {
 } from '../../services/explainSections';
 import { QuestionCard } from './QuestionCard';
 import { AnswerKeyImport } from './AnswerKeyImport';
+import { OutlineImport } from './OutlineImport';
+import { applyOutline } from '../../services/examOutline';
 import { AiStatusPanel } from './AiStatusPanel';
 import { PassageEditor } from './PassageEditor';
 import { countUnreviewed } from '../../services/explainPassages';
@@ -35,17 +37,20 @@ interface SectionsEditorProps {
   deletedSectionIds: string[];
   /** いまの最新の内容。AIの結果のように、時間がたってから届く変更も、これに重ねて反映する */
   getLatest: () => { sections: ExamSection[]; deletedSectionIds: string[] };
+  pdf: Blob | null; // 開いている問題PDF(大問・設問の枠を読み取るのに使う)
+  pdfIsSpread: boolean;
   onChange: (next: { sections: ExamSection[]; deletedSectionIds: string[] }) => void;
 }
 
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100';
 const nowIso = (): string => new Date().toISOString();
 
-export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, deletedSectionIds, getLatest, onChange }) => {
+export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, deletedSectionIds, getLatest, pdf, pdfIsSpread, onChange }) => {
   const sorted = useMemo(() => [...sections].sort(bySectionOrder), [sections]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newQuestionId, setNewQuestionId] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const [showOutline, setShowOutline] = useState(false);
   const [showAi, setShowAi] = useState(false);
 
   const selected = sorted.find((s) => s.id === selectedId) ?? sorted[0] ?? null;
@@ -152,15 +157,36 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
     if (next) mapQuestions(sec.id, () => next);
   };
 
+  const outlineDialog = showOutline && (
+    <OutlineImport
+      sections={sections}
+      pdf={pdf}
+      defaultSplit={pdfIsSpread}
+      onApply={(outline) => {
+        commit(applyOutline(getLatest().sections, outline));
+        setShowOutline(false);
+      }}
+      onClose={() => setShowOutline(false)}
+    />
+  );
+
   if (sorted.length === 0) {
     return (
       <div className="flex-1 min-h-0 overflow-auto p-6">
+        {outlineDialog}
         <div className="max-w-md mx-auto text-center space-y-3 py-10">
           <p className="text-sm text-slate-300">大問がまだありません。</p>
           <p className="text-[11px] text-slate-500">
             大問・設問の構成は、年度によって変わります。大問を1つずつ追加するか、令和7年度 千葉県 本検査の構成(大問1〜9)をひな形として入れられます。
           </p>
-          <div className="flex justify-center gap-2">
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              onClick={() => setShowOutline(true)}
+              className="flex items-center gap-1 px-3 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              <ScanText className="w-3.5 h-3.5" />
+              問題PDFから枠を作る(AI)
+            </button>
             <button
               onClick={addSection}
               className="flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
@@ -186,6 +212,7 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-slate-900">
+      {outlineDialog}
       {showImport && (
         <AnswerKeyImport
           sections={sections}
@@ -221,8 +248,15 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
           <Plus className="w-4 h-4" />
         </button>
         <button
-          onClick={() => setShowImport(true)}
+          onClick={() => setShowOutline(true)}
           className="shrink-0 ml-auto px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer"
+          title="開いている問題PDFから、大問・設問・小問の枠をAIで作る(入力済みの内容は変わりません)"
+        >
+          問題から枠を作る
+        </button>
+        <button
+          onClick={() => setShowImport(true)}
+          className="shrink-0 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer"
           title="正答表(貼り付け・PDF・画像)から、正解と配点を取り込む"
         >
           正答表を取り込む
