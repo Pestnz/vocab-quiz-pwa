@@ -32,13 +32,11 @@ import {
   setCachedSentenceHistory,
   getCachedDiary,
   setCachedDiary,
-  addDeletedItemId,
-  removeDeletedItemId,
-  addDeletedSentenceLogId,
-  addDeletedDiaryId,
-  removeDeletedDiaryId,
+  markDeleted,
 } from './services/storage';
-import { githubSyncService } from './services/githubSync';
+import type { SyncItems } from './services/githubSync';
+import type { SyncKind } from './services/storage';
+import { ListSync } from './services/listSync';
 import { analyzeVocabularyBatch } from './services/gemini';
 import { isDuplicateVocab } from './services/vocabUtils';
 import { getDesktop } from './services/desktopBridge';
@@ -74,10 +72,33 @@ export const App: React.FC = () => {
 
   const [editingItem, setEditingItem] = useState<VocabItem | null>(null);
 
-  // 非同期プッシュ中フラグ（自動フェッチとの競合・上書き防止用）
-  const isPushingRef = useRef(false);
-  // 直近のデータ変更タイムスタンプ（confirm直後のfocusイベント等による誤同期防止用）
-  const lastMutationTimeRef = useRef(0);
+  // 一覧の最新の値。同期は、画面の再描画を待たずにここから読み書きする
+  const listsRef = useRef<{ [K in SyncKind]: SyncItems[K][] }>({ vocab: vocabList, sentence: sentenceHistory, diary: diaryList });
+  const settingsRef = useRef(settings);
+
+  /** 一覧を差し替える(画面・端末内の控え・最新の値を、まとめて更新する) */
+  const setList = useCallback(<K extends SyncKind>(kind: K, list: SyncItems[K][]) => {
+    (listsRef.current as Record<SyncKind, unknown>)[kind] = list;
+    if (kind === 'vocab') {
+      setVocabList(list as VocabDatabase);
+      setCachedVocab(list as VocabDatabase);
+    } else if (kind === 'sentence') {
+      setSentenceHistory(list as SentencePracticeLog[]);
+      setCachedSentenceHistory(list as SentencePracticeLog[]);
+    } else {
+      setDiaryList(list as DiaryItem[]);
+      setCachedDiary(list as DiaryItem[]);
+    }
+  }, []);
+
+  const [listSync] = useState(
+    () =>
+      new ListSync({
+        getSettings: () => settingsRef.current,
+        getList: kind => listsRef.current[kind],
+        applyList: setList,
+      })
+  );
 
   // フィルター・ソート
   const [filterLang, setFilterLang] = useState<FilterLanguage>('all');
@@ -98,159 +119,78 @@ export const App: React.FC = () => {
     }, 3500);
   }, []);
 
-  const syncWithRemote = useCallback(async (currentSettings: AppSettings, showNotification = false) => {
-    if (!currentSettings.githubToken || !currentSettings.repoOwner || !currentSettings.repoName) {
+  // 通信中の件数。すべて終わったときに「同期済」にする
+  const activeSyncsRef = useRef(0);
+  const syncErrorRef = useRef<string | undefined>(undefined);
+
+  /** 同期の状態表示をまとめて扱う。失敗したら、その理由を返す(成功なら undefined) */
+  const trackSync = useCallback(async (jobs: Promise<void>[]): Promise<string | undefined> => {
+    if (activeSyncsRef.current === 0) syncErrorRef.current = undefined;
+    activeSyncsRef.current++;
+    setSyncStatus('syncing');
+    const results = await Promise.allSettled(jobs);
+    const failed = results.find(r => r.status === 'rejected');
+    let message: string | undefined;
+    if (failed) {
+      console.error('Sync failed', failed.reason);
+      message = (failed.reason as Error)?.message || '通信に失敗しました';
+      syncErrorRef.current = message;
+    }
+    activeSyncsRef.current--;
+    if (activeSyncsRef.current === 0) {
+      setErrorMessage(syncErrorRef.current);
+      setSyncStatus(syncErrorRef.current ? 'error' : 'synced');
+      if (!syncErrorRef.current) setLastSyncedAt(new Date().toISOString());
+    }
+    return message;
+  }, []);
+
+  const syncWithRemote = useCallback(async (showNotification = false) => {
+    const s = settingsRef.current;
+    if (!s.githubToken || !s.repoOwner || !s.repoName) {
       setSyncStatus('unconfigured');
       return;
     }
-
-    try {
-      setSyncStatus('syncing');
-      setErrorMessage(undefined);
-      const res = await githubSyncService.fetchVocab(currentSettings);
-
-      setVocabList(prevLocal => {
-        const merged = githubSyncService.mergeVocabDatabases(prevLocal, res.data);
-        setCachedVocab(merged, res.sha || undefined);
-        return merged;
-      });
-
-      // 作文履歴の取得とマージ
-      try {
-        const historyRes = await githubSyncService.fetchSentenceHistory(currentSettings);
-        setSentenceHistory(prevLocal => {
-          const merged = githubSyncService.mergeSentenceHistory(prevLocal, historyRes.data);
-          setCachedSentenceHistory(merged, historyRes.sha || undefined);
-          return merged;
-        });
-      } catch (hErr) {
-        console.warn('Sentence history fetch warning (file might be newly created)', hErr);
-      }
-
-      // 日記データの取得とマージ
-      try {
-        const diaryRes = await githubSyncService.fetchDiary(currentSettings);
-        setDiaryList(prevLocal => {
-          const merged = githubSyncService.mergeDiary(prevLocal, diaryRes.data);
-          setCachedDiary(merged, diaryRes.sha || undefined);
-          return merged;
-        });
-      } catch (dErr) {
-        console.warn('Diary fetch warning (file might be newly created)', dErr);
-      }
-
-      setSyncStatus('synced');
-      setLastSyncedAt(new Date().toISOString());
-      if (showNotification) {
-        showToast('GitHubから最新データを取得しました', 'success');
-      }
-    } catch (e: unknown) {
-      const err = e as Error;
-      console.error('Sync failed', err);
-      setSyncStatus('error');
-      setErrorMessage(err.message);
-      if (showNotification) {
-        showToast(`同期エラー: ${err.message}`, 'error');
-      }
-    }
-  }, [showToast]);
+    const error = await trackSync([listSync.refresh('vocab'), listSync.refresh('sentence'), listSync.refresh('diary')]);
+    if (!showNotification) return;
+    if (error) showToast(`同期エラー: ${error}`, 'error');
+    else showToast('GitHubと同期しました', 'success');
+  }, [listSync, showToast, trackSync]);
 
   useEffect(() => {
-    syncWithRemote(settings, false);
+    settingsRef.current = settings;
+    syncWithRemote(false);
   }, [syncWithRemote, settings]);
 
   useEffect(() => {
     const handleFocus = () => {
-      // 直近のデータ変更操作（削除・更新）から3.5秒以内、または保存通信中は自動同期をスキップして競合を防ぐ
-      if (Date.now() - lastMutationTimeRef.current < 3500 || isPushingRef.current) {
-        return;
-      }
-      if (settings.githubToken && settings.repoOwner && settings.repoName) {
-        syncWithRemote(settings, false);
-      }
+      syncWithRemote(false);
     };
 
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [settings, syncWithRemote]);
+  }, [syncWithRemote]);
 
-  const pushToRemote = useCallback(async (
-    updatedList: VocabDatabase,
+  /** 一覧を変更して、GitHub に送る。送れなくても端末内には残り、次の同期で送り直す */
+  const updateList = useCallback(async <K extends SyncKind>(
+    kind: K,
+    change: (current: SyncItems[K][]) => SyncItems[K][],
     commitMessage: string
   ) => {
-    if (!settings.githubToken || !settings.repoOwner || !settings.repoName) {
+    setList(kind, change(listsRef.current[kind]));
+    const job = listSync.save(kind, commitMessage);
+    const s = settingsRef.current;
+    if (!s.githubToken || !s.repoOwner || !s.repoName) {
       setSyncStatus('unconfigured');
+      await job;
       return;
     }
-
-    isPushingRef.current = true;
-    lastMutationTimeRef.current = Date.now();
-
-    try {
-      setSyncStatus('syncing');
-      const res = await githubSyncService.pushVocab(updatedList, settings, commitMessage);
-      setSyncStatus('synced');
-      setLastSyncedAt(new Date().toISOString());
-      setErrorMessage(undefined);
-      setCachedVocab(updatedList, res.sha);
-    } catch (e: unknown) {
-      const err = e as Error;
-      console.error('Push failed', err);
-      setSyncStatus('error');
-      setErrorMessage(err.message);
-      showToast(`GitHub保存エラー: ${err.message}`, 'error');
-    } finally {
-      isPushingRef.current = false;
+    const error = await trackSync([job]);
+    if (error) {
+      const label = { vocab: '単語帳', sentence: '作文履歴', diary: '日記' }[kind];
+      showToast(`${label}をGitHubに送れませんでした（端末内には保存済み）: ${error}`, 'error');
     }
-  }, [settings, showToast]);
-
-  // 作文履歴のGitHubプッシュ
-  const pushSentenceHistoryToRemote = useCallback(async (
-    updatedHistory: SentencePracticeLog[],
-    commitMessage: string
-  ) => {
-    if (!settings.githubToken || !settings.repoOwner || !settings.repoName) {
-      return;
-    }
-
-    isPushingRef.current = true;
-    lastMutationTimeRef.current = Date.now();
-
-    try {
-      const res = await githubSyncService.pushSentenceHistory(updatedHistory, settings, commitMessage);
-      setCachedSentenceHistory(updatedHistory, res.sha);
-    } catch (e: unknown) {
-      const err = e as Error;
-      console.error('Push sentence history failed', err);
-      showToast(`作文履歴のGitHub同期エラー: ${err.message}`, 'error');
-    } finally {
-      isPushingRef.current = false;
-    }
-  }, [settings, showToast]);
-
-  // 日記データのGitHubプッシュ
-  const pushDiaryToRemote = useCallback(async (
-    updatedDiary: DiaryItem[],
-    commitMessage: string
-  ) => {
-    if (!settings.githubToken || !settings.repoOwner || !settings.repoName) {
-      return;
-    }
-
-    isPushingRef.current = true;
-    lastMutationTimeRef.current = Date.now();
-
-    try {
-      const res = await githubSyncService.pushDiary(updatedDiary, settings, commitMessage);
-      setCachedDiary(updatedDiary, res.sha);
-    } catch (e: unknown) {
-      const err = e as Error;
-      console.error('Push diary failed', err);
-      showToast(`日記のGitHub同期エラー: ${err.message}`, 'error');
-    } finally {
-      isPushingRef.current = false;
-    }
-  }, [settings, showToast]);
+  }, [listSync, setList, showToast, trackSync]);
 
   // フィルター・ソート変更時にページを1に戻す
   useEffect(() => {
@@ -328,11 +268,6 @@ export const App: React.FC = () => {
         return;
       }
 
-      uniqueNewItems.forEach(item => removeDeletedItemId(item.id));
-      const nextList = [...uniqueNewItems, ...vocabList];
-      setVocabList(nextList);
-      setCachedVocab(nextList);
-
       if (newItems.length === 1) {
         showToast(`「${uniqueNewItems[0].term}」を追加しました`, 'success');
       } else if (duplicateItems.length > 0) {
@@ -348,7 +283,7 @@ export const App: React.FC = () => {
         ? `feat(vocab): add "${uniqueNewItems[0].term}"`
         : `feat(vocab): batch add ${uniqueNewItems.length} items`;
 
-      await pushToRemote(nextList, commitMsg);
+      await updateList('vocab', list => [...uniqueNewItems, ...list], commitMsg);
     } catch (err: unknown) {
       const e = err as Error;
       console.error('Failed to add vocab', e);
@@ -361,33 +296,28 @@ export const App: React.FC = () => {
   };
 
   const handleSaveEdit = (updatedItem: VocabItem) => {
-    lastMutationTimeRef.current = Date.now();
-    const nextList = vocabList.map(item => (item.id === updatedItem.id ? updatedItem : item));
-    setVocabList(nextList);
-    setCachedVocab(nextList);
     showToast(`「${updatedItem.term}」を更新しました`, 'success');
-    pushToRemote(nextList, `fix(vocab): update "${updatedItem.term}"`);
+    void updateList(
+      'vocab',
+      list => list.map(item => (item.id === updatedItem.id ? updatedItem : item)),
+      `fix(vocab): update "${updatedItem.term}"`
+    );
   };
 
   const handleDeleteItem = (id: string) => {
-    lastMutationTimeRef.current = Date.now();
-    addDeletedItemId(id);
     const target = vocabList.find(i => i.id === id);
-    const nextList = vocabList.filter(item => item.id !== id);
-    setVocabList(nextList);
-    setCachedVocab(nextList);
+    markDeleted('vocab', id);
     showToast(`「${target?.term || '単語'}」を削除しました`, 'info');
-    pushToRemote(nextList, `refactor(vocab): remove "${target?.term || id}"`);
+    void updateList('vocab', list => list.filter(item => item.id !== id), `refactor(vocab): remove "${target?.term || id}"`);
   };
 
   const handleUpdateFromQuiz = useCallback((updatedItem: VocabItem) => {
-    setVocabList(prev => {
-      const nextList = prev.map(item => (item.id === updatedItem.id ? updatedItem : item));
-      setCachedVocab(nextList);
-      pushToRemote(nextList, `sync: review "${updatedItem.term}" (level ${updatedItem.proficiency})`);
-      return nextList;
-    });
-  }, [pushToRemote]);
+    void updateList(
+      'vocab',
+      list => list.map(item => (item.id === updatedItem.id ? updatedItem : item)),
+      `sync: review "${updatedItem.term}" (level ${updatedItem.proficiency})`
+    );
+  }, [updateList]);
 
   // 瞬間作文モード: 合格時の処理（習熟度+1、間隔反復で次次回日設定、リモート同期）
   const handleSentencePass = useCallback((items: VocabItem[]) => {
@@ -395,102 +325,73 @@ export const App: React.FC = () => {
     const now = new Date();
     const intervals = [0, 1, 3, 7, 14, 30];
 
-    setVocabList(prev => {
-      const nextList = prev.map(item => {
-        if (!itemIds.has(item.id)) return item;
-        const curProf = item.proficiency ?? 0;
-        const newProf = Math.min(curProf + 1, 5);
-        const days = intervals[newProf] || 1;
-        const nextDate = new Date();
-        nextDate.setDate(nextDate.getDate() + days);
+    void updateList('vocab', list => list.map(item => {
+      if (!itemIds.has(item.id)) return item;
+      const curProf = item.proficiency ?? 0;
+      const newProf = Math.min(curProf + 1, 5);
+      const days = intervals[newProf] || 1;
+      const nextDate = new Date();
+      nextDate.setDate(nextDate.getDate() + days);
 
-        return {
-          ...item,
-          proficiency: newProf,
-          nextReviewAt: nextDate.toISOString(),
-          updatedAt: now.toISOString(),
-        };
-      });
-
-      setCachedVocab(nextList);
-      pushToRemote(nextList, `sync(sentence): pass challenge for ${items.map(i => i.term).join(', ')}`);
-      return nextList;
-    });
+      return {
+        ...item,
+        proficiency: newProf,
+        nextReviewAt: nextDate.toISOString(),
+        updatedAt: now.toISOString(),
+      };
+    }), `sync(sentence): pass challenge for ${items.map(i => i.term).join(', ')}`);
 
     showToast(`合格！${items.length}語の習熟度を上げました`, 'success');
-  }, [pushToRemote, showToast]);
+  }, [updateList, showToast]);
 
   // 瞬間作文モード: 不合格時の処理（復習予定日を即座にリセット、リモート同期）
   const handleSentenceFail = useCallback((items: VocabItem[]) => {
     const itemIds = new Set(items.map(i => i.id));
     const now = new Date().toISOString();
 
-    setVocabList(prev => {
-      const nextList = prev.map(item => {
-        if (!itemIds.has(item.id)) return item;
-        return {
-          ...item,
-          nextReviewAt: now,
-          updatedAt: now,
-        };
-      });
-
-      setCachedVocab(nextList);
-      pushToRemote(nextList, `sync(sentence): retry challenge for ${items.map(i => i.term).join(', ')}`);
-      return nextList;
-    });
-  }, [pushToRemote]);
+    void updateList('vocab', list => list.map(item => {
+      if (!itemIds.has(item.id)) return item;
+      return {
+        ...item,
+        nextReviewAt: now,
+        updatedAt: now,
+      };
+    }), `sync(sentence): retry challenge for ${items.map(i => i.term).join(', ')}`);
+  }, [updateList]);
 
   // 瞬間作文モード: 添削文を単語帳の例文として上書き保存
   const handleSaveSentenceExample = useCallback((wordId: string, newSentence: string, newTranslation?: string) => {
     const now = new Date().toISOString();
-    let targetTerm = '';
+    const targetTerm = listsRef.current.vocab.find(v => v.id === wordId)?.term ?? '';
 
-    setVocabList(prev => {
-      const nextList = prev.map(item => {
-        if (item.id !== wordId) return item;
-        targetTerm = item.term;
-        return {
-          ...item,
-          exampleSentence: newSentence,
-          exampleTranslation: newTranslation || item.exampleTranslation,
-          updatedAt: now,
-        };
-      });
-
-      setCachedVocab(nextList);
-      pushToRemote(nextList, `fix(vocab): update example for "${targetTerm || wordId}"`);
-      return nextList;
-    });
+    void updateList('vocab', list => list.map(item => {
+      if (item.id !== wordId) return item;
+      return {
+        ...item,
+        exampleSentence: newSentence,
+        exampleTranslation: newTranslation || item.exampleTranslation,
+        updatedAt: now,
+      };
+    }), `fix(vocab): update example for "${targetTerm || wordId}"`);
 
     showToast(`「${targetTerm}」の例文を更新しました`, 'success');
-  }, [pushToRemote, showToast]);
+  }, [updateList, showToast]);
 
   // 瞬間作文モード: 作文履歴の追加＆GitHub同期
   const handleSaveSentenceLog = useCallback((newLog: SentencePracticeLog) => {
-    setSentenceHistory(prev => {
-      const nextHistory = [newLog, ...prev.filter(l => l.id !== newLog.id)];
-      setCachedSentenceHistory(nextHistory);
-      pushSentenceHistoryToRemote(
-        nextHistory,
-        `feat(sentence): record practice (${newLog.targetTerms.join(', ')})`
-      );
-      return nextHistory;
-    });
-  }, [pushSentenceHistoryToRemote]);
+    void updateList(
+      'sentence',
+      list => [newLog, ...list.filter(l => l.id !== newLog.id)],
+      `feat(sentence): record practice (${newLog.targetTerms.join(', ')})`
+    );
+  }, [updateList]);
 
   // 瞬間作文モード: 作文履歴の個別削除＆GitHub同期
   const handleDeleteSentenceLog = useCallback((logId: string) => {
-    lastMutationTimeRef.current = Date.now();
-    addDeletedSentenceLogId(logId);
-    setSentenceHistory(prev => {
-      const nextHistory = prev.filter(l => l.id !== logId);
-      setCachedSentenceHistory(nextHistory);
-      pushSentenceHistoryToRemote(nextHistory, 'refactor(sentence): remove history record');
-      return nextHistory;
-    });
+    markDeleted('sentence', logId);
+    void updateList('sentence', list => list.filter(l => l.id !== logId), 'refactor(sentence): remove history record');
     showToast('作文履歴を削除しました', 'info');
-  }, [pushSentenceHistoryToRemote, showToast]);
+  }, [updateList, showToast]);
 
   // 瞬間作文モード: AI抽出単語を直接単語帳に追加＆GitHub同期
   const handleAddCustomWord = useCallback(async (newWord: VocabItem) => {
@@ -513,40 +414,26 @@ export const App: React.FC = () => {
       proficiency: 0,
     };
 
-    removeDeletedItemId(itemToAdd.id);
-    const nextList = [itemToAdd, ...vocabList];
-    setVocabList(nextList);
-    setCachedVocab(nextList);
     showToast(`「${itemToAdd.term}」を単語帳に追加しました`, 'success');
 
-    await pushToRemote(nextList, `feat(vocab): add "${itemToAdd.term}" from AI practice`);
-  }, [vocabList, pushToRemote, showToast]);
+    await updateList('vocab', list => [itemToAdd, ...list], `feat(vocab): add "${itemToAdd.term}" from AI practice`);
+  }, [vocabList, updateList, showToast]);
 
   // 日記モード: 日記の保存＆GitHub同期
   const handleSaveDiary = useCallback(async (newDiary: DiaryItem) => {
-    removeDeletedDiaryId(newDiary.id);
-    setDiaryList(prev => {
-      const nextList = [
-        newDiary,
-        ...prev.filter(d => d.id !== newDiary.id && d.date !== newDiary.date),
-      ].sort((a, b) => b.date.localeCompare(a.date));
-      setCachedDiary(nextList);
-      pushDiaryToRemote(nextList, `feat(diary): save entry for ${newDiary.date}`);
-      return nextList;
-    });
-  }, [pushDiaryToRemote]);
+    // 同じ日付の別の日記(他の端末で書いたもの)があっても消さない。あとで保存した方を前に出す
+    void updateList(
+      'diary',
+      list => [newDiary, ...list.filter(d => d.id !== newDiary.id)].sort((a, b) => b.date.localeCompare(a.date)),
+      `feat(diary): save entry for ${newDiary.date}`
+    );
+  }, [updateList]);
 
   // 日記モード: 日記の個別削除＆GitHub同期
   const handleDeleteDiary = useCallback(async (diaryId: string) => {
-    lastMutationTimeRef.current = Date.now();
-    addDeletedDiaryId(diaryId);
-    setDiaryList(prev => {
-      const nextList = prev.filter(d => d.id !== diaryId);
-      setCachedDiary(nextList);
-      pushDiaryToRemote(nextList, 'refactor(diary): delete entry');
-      return nextList;
-    });
-  }, [pushDiaryToRemote]);
+    markDeleted('diary', diaryId, listsRef.current.diary.find(d => d.id === diaryId)?.updatedAt);
+    void updateList('diary', list => list.filter(d => d.id !== diaryId), 'refactor(diary): delete entry');
+  }, [updateList]);
 
   // 日記モード: おすすめ単語の個別単語帳登録
   const handleAddDiaryVocab = useCallback(async (vocab: DiarySuggestedVocab, language: Language): Promise<boolean> => {
@@ -580,13 +467,9 @@ export const App: React.FC = () => {
       updatedAt: now,
     };
 
-    removeDeletedItemId(itemToAdd.id);
-    const nextList = [itemToAdd, ...vocabList];
-    setVocabList(nextList);
-    setCachedVocab(nextList);
-    await pushToRemote(nextList, `feat(vocab): add "${itemToAdd.term}" from diary`);
+    await updateList('vocab', list => [itemToAdd, ...list], `feat(vocab): add "${itemToAdd.term}" from diary`);
     return true;
-  }, [vocabList, pushToRemote]);
+  }, [vocabList, updateList]);
 
   // 日記モード: おすすめ単語のまとめて単語帳登録
   const handleAddAllDiaryVocab = useCallback(async (vocabs: DiarySuggestedVocab[], language: Language): Promise<number> => {
@@ -628,23 +511,17 @@ export const App: React.FC = () => {
       return 0;
     }
 
-    for (const item of itemsToAdd) {
-      removeDeletedItemId(item.id);
-    }
-
-    const nextList = [...itemsToAdd, ...vocabList];
-    setVocabList(nextList);
-    setCachedVocab(nextList);
-    await pushToRemote(nextList, `feat(vocab): add ${itemsToAdd.length} terms from diary`);
+    await updateList('vocab', list => [...itemsToAdd, ...list], `feat(vocab): add ${itemsToAdd.length} terms from diary`);
     return itemsToAdd.length;
-  }, [vocabList, pushToRemote]);
+  }, [vocabList, updateList]);
 
   const handleSaveSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
     saveStoredSettings(newSettings);
     showToast('設定を保存しました', 'success');
     if (newSettings.githubToken && newSettings.repoOwner && newSettings.repoName) {
-      syncWithRemote(newSettings, true);
+      settingsRef.current = newSettings;
+      syncWithRemote(true);
     } else {
       setSyncStatus('unconfigured');
     }
@@ -723,7 +600,7 @@ export const App: React.FC = () => {
         syncStatus={syncStatus}
         lastSyncedAt={lastSyncedAt}
         errorMessage={errorMessage}
-        onManualSync={() => syncWithRemote(settings, true)}
+        onManualSync={() => syncWithRemote(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         totalCount={vocabList.length}
         showStudyTab={Boolean(getDesktop())}
