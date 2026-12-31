@@ -79,7 +79,14 @@ const rich = (v: unknown): JSONContent | null =>
 function normalizeChoice(raw: unknown): ChoiceExplanation | null {
   if (!raw || typeof raw !== 'object') return null;
   const c = raw as Partial<ChoiceExplanation>;
-  return { id: str(c.id) || newId(), label: str(c.label), isCorrect: Boolean(c.isCorrect), reason: rich(c.reason) };
+  return {
+    id: str(c.id) || newId(),
+    label: str(c.label),
+    isCorrect: Boolean(c.isCorrect),
+    text: typeof c.text === 'string' ? c.text : undefined,
+    reason: rich(c.reason),
+    reasonDraft: c.reasonDraft === true ? true : undefined,
+  };
 }
 
 function normalizeQuestion(raw: unknown, index: number): Question | null {
@@ -96,6 +103,7 @@ function normalizeQuestion(raw: unknown, index: number): Question | null {
     label: str(q.label),
     type,
     prompt: typeof q.prompt === 'string' ? q.prompt : undefined,
+    questionText: typeof q.questionText === 'string' ? q.questionText : undefined,
     correctAnswer: str(q.correctAnswer),
     points: typeof q.points === 'number' ? q.points : undefined,
     explanation: rich(q.explanation),
@@ -205,6 +213,14 @@ export function missingChoiceReasons(section: ExamSection): MissingReason[] {
 
 export function countMissingReasons(sections: ExamSection[]): number {
   return sections.reduce((n, s) => n + missingChoiceReasons(s).length, 0);
+}
+
+/** AIの下書きのままで、確認していない理由の数(選択問題だけ) */
+export function countDraftReasons(sections: ExamSection[]): number {
+  return sections.reduce(
+    (n, s) => n + s.questions.reduce((m, q) => m + (q.type === 'choice' ? (q.choices ?? []).filter((c) => c.reasonDraft).length : 0), 0),
+    0
+  );
 }
 
 // ---------------- 並べ替え・削除 ----------------
@@ -358,9 +374,9 @@ export function sectionsToText(sections: ExamSection[]): string {
   for (const s of sections) {
     out.push(`大問${s.number}`, s.title ?? '', s.note ?? '', passagesToText(s.passages));
     for (const q of s.questions) {
-      out.push(q.label, q.prompt ?? '', q.correctAnswer, richText(q.explanation), q.scoringNotes ?? '', q.commonErrors ?? '', q.teacherNote ?? '');
+      out.push(q.label, q.prompt ?? '', q.questionText ?? '', q.correctAnswer, richText(q.explanation), q.scoringNotes ?? '', q.commonErrors ?? '', q.teacherNote ?? '');
       out.push(...(q.modelAnswers ?? []));
-      for (const c of q.choices ?? []) out.push(c.label, richText(c.reason));
+      for (const c of q.choices ?? []) out.push(c.label, c.text ?? '', richText(c.reason));
     }
   }
   return out.join('\n');

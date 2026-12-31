@@ -37,7 +37,9 @@ export interface ChoiceExplanation {
   id: string;
   label: string; // 'ア' 'イ' 'A' など
   isCorrect: boolean;
+  text?: string; // 選択肢の文(AIの下書き用。印刷しない)
   reason: JSONContent | null; // 正解の根拠 / 誤りの理由(選択問題では必須入力)
+  reasonDraft?: boolean; // true = AIの下書きのままで、人が確認していない
 }
 
 export interface Question {
@@ -47,6 +49,7 @@ export interface Question {
   label: string; // '(1)' '② ' 'No.1' など。小問では '①' のように自分の分だけ入れる
   type: QuestionType;
   prompt?: string; // 設問の要点(任意。著作物の転載は最小限に)
+  questionText?: string; // 問題文(AIの下書き用。印刷しない)
   correctAnswer: string; // 正解(例: 'ウ' / 'ア→エ→イ→ウ→オ')
   points?: number; // 配点
   explanation: JSONContent | null; // 解説本文

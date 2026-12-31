@@ -9,7 +9,7 @@ import { getStoredSettings } from './storage';
  * - APIキーは URL に載せず、ヘッダー(x-goog-api-key)で送る。ログ・エラー文に出さない
  */
 
-export type AiPurpose = 'translate' | 'diary' | 'score' | 'vocabBatch' | 'ocr' | 'teachQuestion' | 'teachEvaluate';
+export type AiPurpose = 'translate' | 'diary' | 'score' | 'vocabBatch' | 'ocr' | 'teachQuestion' | 'teachEvaluate' | 'choiceReason';
 
 export const AI_PURPOSE_LABEL: Record<AiPurpose, string> = {
   translate: '全訳・品詞分解・解答解説',
@@ -19,6 +19,7 @@ export const AI_PURPOSE_LABEL: Record<AiPurpose, string> = {
   ocr: 'OCR・正答表の読み取り',
   teachQuestion: '質問応対練習: 出題',
   teachEvaluate: '質問応対練習: 回答の判定',
+  choiceReason: '選択肢の理由の下書き',
 };
 
 export interface AiConfig {
@@ -44,6 +45,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
     // 1日の上限が多い Lite を先に使う(2026-11-17 の確認で、誤りの指摘・難語の指摘・良い答えの評価を十分にこなした)。
     // Lite が混雑・枠切れのときだけ Flash に回す
     teachEvaluate: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', ...FLASH_ROUTE],
+    choiceReason: LITE_ROUTE,
   },
   limits: {
     'gemini-3.6-flash': 20,

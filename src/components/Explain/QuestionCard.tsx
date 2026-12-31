@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowUp, ArrowDown, Trash2, ChevronDown, ChevronRight, Plus, X, AlertTriangle } from 'lucide-react';
-import type { ChoiceExplanation, Question, QuestionType } from '../../types/explain';
+import { ArrowUp, ArrowDown, Trash2, ChevronDown, ChevronRight, Plus, X, AlertTriangle, Check, Sparkles } from 'lucide-react';
+import type { ChoiceExplanation, Passage, Question, QuestionType } from '../../types/explain';
 import {
   QUESTION_TYPES,
   QUESTION_TYPE_LABEL,
@@ -9,11 +9,14 @@ import {
   isRichEmpty,
 } from '../../services/explainSections';
 import { RichField } from './RichField';
+import { ChoiceReasonPanel } from './ChoiceReasonPanel';
 
 interface QuestionCardProps {
   question: Question;
   depth?: 0 | 1; // 1 = 小問(字下げして表示)
   parentLabel?: string; // 小問のとき、親の番号(「(1)」など)。番号欄の手前に薄く表示する
+  parentText?: string; // 小問のとき、親の設問の問題文(AIの下書き用)
+  passages: Passage[]; // 同じ大問の本文(AIの下書きの根拠)
   childCount?: number; // 親のとき、小問の数
   defaultOpen?: boolean;
   canMoveUp: boolean;
@@ -32,6 +35,8 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   question: q,
   depth = 0,
   parentLabel,
+  parentText = '',
+  passages,
   childCount = 0,
   defaultOpen = false,
   canMoveUp,
@@ -42,7 +47,9 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   onAddSub,
 }) => {
   const [open, setOpen] = useState(defaultOpen);
+  const [showAi, setShowAi] = useState(false);
   const choices = q.choices ?? [];
+  const drafts = q.type === 'choice' ? choices.filter((c) => c.reasonDraft).length : 0;
   const missing = q.type === 'choice' ? choices.filter((c) => isRichEmpty(c.reason)).length : 0;
 
   const setChoice = (id: string, patch: Partial<ChoiceExplanation>) =>
@@ -113,6 +120,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             理由未入力 {missing}
           </span>
         )}
+        {drafts > 0 && (
+          <span className="text-[11px] text-sky-300" title="AIの下書きのままの理由の数">
+            AI下書き 未確認 {drafts}
+          </span>
+        )}
         <span className="ml-auto flex items-center">
           {depth === 0 && onAddSub && (
             <button
@@ -155,7 +167,30 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
 
           {q.type === 'choice' && (
             <div>
-              <label className={lab}>選択肢ごとの○×と理由(すべての選択肢に理由が必要です)</label>
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <span className="text-[11px] text-slate-400">選択肢ごとの○×と理由(すべての選択肢に理由が必要です)</span>
+                {drafts > 0 && (
+                  <button
+                    className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-sky-300 hover:bg-slate-700 cursor-pointer"
+                    onClick={() => onChange({ choices: choices.map((c) => ({ ...c, reasonDraft: undefined })) })}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    この設問の理由を、すべて確認済みにする
+                  </button>
+                )}
+                <button
+                  className={`${drafts > 0 ? '' : 'ml-auto'} flex items-center gap-1 px-2 py-0.5 rounded border border-sky-800 text-[11px] text-sky-300 hover:bg-slate-700 cursor-pointer`}
+                  onClick={() => setShowAi((v) => !v)}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  AIで理由を下書き
+                </button>
+              </div>
+              {showAi && (
+                <div className="mb-2">
+                  <ChoiceReasonPanel question={q} passages={passages} parentText={parentText} onChange={onChange} onClose={() => setShowAi(false)} />
+                </div>
+              )}
               <div className="space-y-2">
                 {choices.map((c) => (
                   <div key={c.id} className="flex items-start gap-2">
@@ -177,10 +212,20 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                     <div className="flex-1 min-w-0">
                       <RichField
                         value={c.reason}
-                        onChange={(v) => setChoice(c.id, { reason: v })}
+                        onChange={(v) => setChoice(c.id, { reason: v, reasonDraft: undefined })}
                         placeholder={c.isCorrect ? '正解の根拠' : '誤りの理由'}
                         invalid={isRichEmpty(c.reason)}
                       />
+                      {c.reasonDraft && (
+                        <button
+                          className="mt-0.5 flex items-center gap-1 text-[11px] text-sky-300 hover:text-white cursor-pointer"
+                          onClick={() => setChoice(c.id, { reasonDraft: undefined })}
+                          title="内容を確かめたら押します(文を直したときは、自動で確認済みになります)"
+                        >
+                          <Check className="w-3 h-3" />
+                          AIの下書き(未確認) → 確認した
+                        </button>
+                      )}
                     </div>
                     <button
                       className={`${iconBtn} mt-0.5`}

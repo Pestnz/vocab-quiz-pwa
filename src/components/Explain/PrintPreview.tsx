@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, X, Settings2, AlertTriangle } from 'lucide-react';
+import { Printer, X, Settings2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { LocalExplainDoc, PrintLayout } from '../../types/explain';
 import { paginate } from '../../services/explainPaginate';
 import type { PaginateResult, PrintMode } from '../../services/explainPaginate';
 import { buildPrintHtml } from '../../services/explainPrintHtml';
 import type { PrintScope } from '../../services/explainPrintHtml';
-import { countMissingReasons } from '../../services/explainSections';
+import { checkBeforePrint } from '../../services/explainCheck';
 import { countUnreviewed } from '../../services/explainPassages';
 import { countStructureUnreviewed } from '../../services/explainStructure';
 import { DEFAULT_PRINT_LAYOUT, normalizeLayout } from '../../services/explainLayout';
@@ -43,6 +43,7 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({ doc, layout, onLayou
   const [withStructure, setWithStructure] = useState(false); // 本文に、品詞分解も印刷する
   const [zoom, setZoom] = useState<number>(0.85);
   const [showSettings, setShowSettings] = useState(false);
+  const [showCheck, setShowCheck] = useState(false);
   const [result, setResult] = useState<PaginateResult | null>(null);
   const desktop = getDesktop(); // デスクトップ版だけ「PDFファイルとして保存」を出す
 
@@ -96,7 +97,10 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({ doc, layout, onLayou
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.content, doc.sections, layout, mode, scope, withStructure]);
 
-  const missingReasons = scope === 'free' || scope === 'passages' ? 0 : countMissingReasons(doc.sections);
+  // 印刷前チェック(正解と○×・理由・配点)。解答解説を印刷するときだけ出す
+  const check = useMemo(() => (scope === 'all' || scope === 'answers' ? checkBeforePrint(doc.sections) : null), [scope, doc.sections]);
+  const errorCount = check?.issues.filter((i) => i.level === 'error').length ?? 0;
+  const warnCount = (check?.issues.length ?? 0) - errorCount;
   // AIの下書き・読み取りのまま(未確認)の文。印刷の前に気づけるように警告する
   const unreviewed = scope === 'free' || scope === 'answers' ? 0 : doc.sections.reduce((n, s) => n + countUnreviewed(s.passages), 0);
   const structUnreviewed =
@@ -242,6 +246,41 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({ doc, layout, onLayou
             </div>
           )}
 
+          {check && check.perSection.length > 0 && (
+            <div className="px-3 pb-2 text-xs">
+              <button
+                onClick={() => setShowCheck((v) => !v)}
+                aria-expanded={showCheck}
+                className={`flex flex-wrap items-center gap-2 px-2 py-1 rounded-md border cursor-pointer ${
+                  errorCount > 0
+                    ? 'border-rose-700 bg-rose-950/40 text-rose-200'
+                    : warnCount > 0
+                    ? 'border-amber-700/60 bg-amber-950/30 text-amber-200'
+                    : 'border-emerald-800 bg-emerald-950/30 text-emerald-300'
+                }`}
+              >
+                {check.issues.length > 0 ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                印刷前チェック: {check.issues.length === 0 ? '問題は見つかりませんでした' : `要修正 ${errorCount}件 ・ 確認 ${warnCount}件`}
+                {check.hasPoints && <span>・ 配点の合計 {check.total}点</span>}
+                <span className="underline">{showCheck ? '閉じる' : '詳しく見る'}</span>
+              </button>
+              {showCheck && (
+                <div className="mt-1 max-h-48 overflow-auto rounded-md border border-slate-700 bg-slate-950/60 p-2 space-y-1 text-slate-200">
+                  {check.issues.map((i, k) => (
+                    <p key={k} className="flex gap-2">
+                      <span className={`shrink-0 w-12 ${i.level === 'error' ? 'text-rose-300' : 'text-amber-300'}`}>{i.level === 'error' ? '要修正' : '確認'}</span>
+                      <span className="shrink-0 min-w-[6rem] font-medium">{i.where}</span>
+                      <span>{i.text}</span>
+                    </p>
+                  ))}
+                  {check.hasPoints && (
+                    <p className="text-slate-400">配点: {check.perSection.map((s) => `大問${s.number} ${s.points}点`).join(' / ')}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="px-3 pb-2 text-[11px] text-slate-500">
             印刷ダイアログでは、用紙「A4」・倍率「100%」・余白「なし」・「背景のグラフィック」オンにすると、この表示どおりに出力されます。
             {unreviewed > 0 && (
@@ -254,12 +293,6 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({ doc, layout, onLayou
               <span className="ml-2 inline-flex items-center gap-1 text-amber-400">
                 <AlertTriangle className="w-3 h-3" />
                 品詞分解に、確認していない文が {structUnreviewed} 文あります(AIの下書きは誤りを含むことがあります)。
-              </span>
-            )}
-            {missingReasons > 0 && (
-              <span className="ml-2 inline-flex items-center gap-1 text-amber-400">
-                <AlertTriangle className="w-3 h-3" />
-                理由が未入力の選択肢が {missingReasons} 件あります(印刷では「理由 未入力」と出ます)。
               </span>
             )}
             {result && result.overflowCount > 0 && (

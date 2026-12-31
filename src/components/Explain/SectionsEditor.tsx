@@ -6,6 +6,7 @@ import {
   SECTION_KIND_LABEL,
   bySectionOrder,
   chibaTemplate,
+  countDraftReasons,
   countMissingReasons,
   createQuestion,
   createSection,
@@ -47,6 +48,7 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
 
   const selected = sorted.find((s) => s.id === selectedId) ?? sorted[0] ?? null;
   const totalMissing = countMissingReasons(sections);
+  const totalDrafts = countDraftReasons(sections);
   const totalUnreviewed = sections.reduce((n, s) => n + countUnreviewed(s.passages), 0);
 
   const commit = (nextSections: ExamSection[], nextDeleted: string[] = deletedSectionIds) =>
@@ -228,6 +230,11 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
             本文 未確認 {totalUnreviewed}文
           </span>
         )}
+        {totalDrafts > 0 && (
+          <span className="shrink-0 pl-2 text-[11px] text-sky-300" title="AIの下書きのままで、確認していない理由の数">
+            理由 未確認 {totalDrafts}件
+          </span>
+        )}
         <span className="shrink-0 pl-2 text-[11px]">
           {totalMissing > 0 ? (
             <span className="flex items-center gap-1 text-amber-400">
@@ -353,6 +360,8 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
                 question={q}
                 depth={depth}
                 parentLabel={parent?.label}
+                parentText={parent?.questionText}
+                passages={selected.passages}
                 childCount={selected.questions.filter((x) => x.parentId === q.id).length}
                 defaultOpen={q.id === newQuestionId}
                 canMoveUp={moveQuestionInGroup(selected.questions, q.id, -1) !== null}
