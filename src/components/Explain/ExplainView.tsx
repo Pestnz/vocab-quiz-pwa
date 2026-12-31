@@ -822,6 +822,7 @@ export const ExplainView: React.FC = () => {
             key={`${current.id}:${editorKey}`}
             sections={current.sections}
             deletedSectionIds={current.deletedSectionIds}
+            getLatest={() => docRef.current ?? current}
             onChange={(next) => patchDoc(next)}
           />
         )}

@@ -33,13 +33,15 @@ import { countUnreviewed } from '../../services/explainPassages';
 interface SectionsEditorProps {
   sections: ExamSection[];
   deletedSectionIds: string[];
+  /** いまの最新の内容。AIの結果のように、時間がたってから届く変更も、これに重ねて反映する */
+  getLatest: () => { sections: ExamSection[]; deletedSectionIds: string[] };
   onChange: (next: { sections: ExamSection[]; deletedSectionIds: string[] }) => void;
 }
 
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100';
 const nowIso = (): string => new Date().toISOString();
 
-export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, deletedSectionIds, onChange }) => {
+export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, deletedSectionIds, getLatest, onChange }) => {
   const sorted = useMemo(() => [...sections].sort(bySectionOrder), [sections]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newQuestionId, setNewQuestionId] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
   const totalDrafts = countDraftReasons(sections);
   const totalUnreviewed = sections.reduce((n, s) => n + countUnreviewed(s.passages), 0);
 
-  const commit = (nextSections: ExamSection[], nextDeleted: string[] = deletedSectionIds) =>
+  const commit = (nextSections: ExamSection[], nextDeleted: string[] = getLatest().deletedSectionIds) =>
     onChange({ sections: nextSections, deletedSectionIds: nextDeleted });
 
   // ---- 大問 ----
@@ -74,8 +76,8 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
     setSelectedId(added[0].id);
   };
 
-  const updateSection = (id: string, patch: Partial<ExamSection>) =>
-    commit(sections.map((s) => (s.id === id ? { ...s, ...patch, updatedAt: nowIso() } : s)));
+  const updateSection = (id: string, patch: Partial<ExamSection> | ((s: ExamSection) => Partial<ExamSection>)) =>
+    commit(getLatest().sections.map((s) => (s.id === id ? { ...s, ...(typeof patch === 'function' ? patch(s) : patch), updatedAt: nowIso() } : s)));
 
   const deleteSection = (s: ExamSection) => {
     const ok = window.confirm(
@@ -104,7 +106,7 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
 
   // ---- 設問 ----
   const mapQuestions = (secId: string, fn: (qs: Question[]) => Question[], extra?: Partial<ExamSection>) =>
-    commit(sections.map((s) => (s.id === secId ? { ...s, ...extra, questions: fn(s.questions) } : s)));
+    commit(getLatest().sections.map((s) => (s.id === secId ? { ...s, ...extra, questions: fn(s.questions) } : s)));
 
   const addQuestion = (sec: ExamSection) => {
     const order = sec.questions.length > 0 ? Math.max(...sec.questions.map((q) => q.order)) + 1 : 0;
@@ -344,11 +346,11 @@ export const SectionsEditor: React.FC<SectionsEditorProps> = ({ sections, delete
           {/* 本文(長文): 英文を文ごとに管理し、全訳をつける */}
           <PassageEditor
             passages={selected.passages}
-            onChange={(passages, deleted) =>
-              updateSection(selected.id, {
-                passages,
-                deletedItemIds: deleted.length > 0 ? [...new Set([...selected.deletedItemIds, ...deleted])] : selected.deletedItemIds,
-              })
+            onChange={(update, deleted) =>
+              updateSection(selected.id, (s) => ({
+                passages: update(s.passages),
+                deletedItemIds: deleted.length > 0 ? [...new Set([...s.deletedItemIds, ...deleted])] : s.deletedItemIds,
+              }))
             }
           />
 

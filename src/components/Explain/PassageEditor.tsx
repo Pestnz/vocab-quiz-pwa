@@ -34,8 +34,8 @@ import { useCrop } from '../../services/cropStore';
 
 interface PassageEditorProps {
   passages: Passage[];
-  /** 変更後の本文の一覧と、新しく削除した本文・文のID(同期で復活させないための記録) */
-  onChange: (passages: Passage[], deletedIds: string[]) => void;
+  /** 最新の本文の一覧を受け取って変更後の一覧を返す関数と、新しく削除した本文・文のID(同期で復活させないための記録) */
+  onChange: (update: (latest: Passage[]) => Passage[], deletedIds: string[]) => void;
 }
 
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100';
@@ -44,7 +44,7 @@ const btn =
   'flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer disabled:opacity-40';
 
 export const PassageEditor: React.FC<PassageEditorProps> = ({ passages, onChange }) => {
-  const addPassage = () => onChange([...passages, createPassage('')], []);
+  const addPassage = () => onChange((latest) => [...latest, createPassage('')], []);
 
   return (
     <div className="space-y-3">
@@ -63,12 +63,12 @@ export const PassageEditor: React.FC<PassageEditorProps> = ({ passages, onChange
         <PassageCard
           key={p.id}
           passage={p}
-          onChange={(next, deleted) => onChange(passages.map((x) => (x.id === p.id ? next : x)), deleted)}
+          onChange={(update, deleted) => onChange((latest) => latest.map((x) => (x.id === p.id ? update(x) : x)), deleted)}
           onDelete={() => {
             const ok = window.confirm(
               `この本文(${p.title || '無題'}・${p.sentences.length}文)を削除しますか?\nGitHub同期を使っている場合は、他の端末からも消えます。元に戻せません。`
             );
-            if (ok) onChange(passages.filter((x) => x.id !== p.id), [p.id, ...p.sentences.map((s) => s.id)]);
+            if (ok) onChange((latest) => latest.filter((x) => x.id !== p.id), [p.id, ...p.sentences.map((s) => s.id)]);
           }}
         />
       ))}
@@ -80,7 +80,7 @@ export const PassageEditor: React.FC<PassageEditorProps> = ({ passages, onChange
 
 interface PassageCardProps {
   passage: Passage;
-  onChange: (p: Passage, deletedIds: string[]) => void;
+  onChange: (update: (latest: Passage) => Passage, deletedIds: string[]) => void;
   onDelete: () => void;
 }
 
@@ -120,7 +120,7 @@ const PassageCard: React.FC<PassageCardProps> = ({ passage, onChange, onDelete }
 
   const commit = (next: PassageSentence[], extra: Partial<Passage> = {}, deletedIds: string[] = []) =>
     // タイトル・注を変えたときだけ、本文自体の更新日時を動かす(文の編集は、文ごとの更新日時で管理する)
-    onChange({ ...passage, ...extra, sentences: next, updatedAt: 'title' in extra || 'glossary' in extra ? nowIso() : passage.updatedAt }, deletedIds);
+    onChange((p) => ({ ...p, ...extra, sentences: next, updatedAt: 'title' in extra || 'glossary' in extra ? nowIso() : p.updatedAt }), deletedIds);
 
   const updateSentence = (id: string, patch: Partial<PassageSentence>) =>
     commit(passage.sentences.map((s) => (s.id === id ? { ...s, ...patch, updatedAt: nowIso() } : s)));
@@ -194,12 +194,21 @@ const PassageCard: React.FC<PassageCardProps> = ({ passage, onChange, onDelete }
     try {
       const r = await readPassageLines(crop.ocr, { onProgress: (d, t) => setProgress(`${d}/${t}`) });
       if (r.paragraphs.length === 0) throw new Error('英文を読み取れませんでした。範囲を確認して、切り抜き直してください。');
-      const base = replaceMode ? 0 : sentences.length > 0 ? sentences[sentences.length - 1].order + 1 : 0;
-      const added = sentencesFromParagraphs(r.paragraphs, base, { lowConfidenceWords: r.uncertain });
-      const glossary: GlossaryItem[] = [...(passage.glossary ?? [])];
-      for (const n of r.notes) if (!glossary.some((g) => g.term === n.term)) glossary.push(n);
+      const added = sentencesFromParagraphs(r.paragraphs, 0, { lowConfidenceWords: r.uncertain });
       const deleted = replaceMode ? sentences.map((s) => s.id) : [];
-      commit(renumberSentences(replaceMode ? added : [...passage.sentences, ...added]), { glossary: glossary.length > 0 ? glossary : undefined }, deleted);
+      // 読み取りを待っている間の編集を消さないよう、最新の本文に足す(置き換えのときに消すのは、始めた時点の文だけ)
+      onChange((p) => {
+        const kept = p.sentences.filter((s) => !deleted.includes(s.id));
+        const base = kept.length > 0 ? Math.max(...kept.map((s) => s.order)) + 1 : 0;
+        const glossary: GlossaryItem[] = [...(p.glossary ?? [])];
+        for (const n of r.notes) if (!glossary.some((g) => g.term === n.term)) glossary.push(n);
+        return {
+          ...p,
+          sentences: renumberSentences([...kept, ...added.map((s) => ({ ...s, order: s.order + base }))]),
+          glossary: glossary.length > 0 ? glossary : undefined,
+          updatedAt: nowIso(),
+        };
+      }, deleted);
       const low = added.filter((s) => s.ocrConfidence === 'low').length;
       setMessage(
         `${added.length}文を読み取りました(${r.models.join(', ')}・${r.calls}回消費)。AIの読み取りは下書きです。原文と見比べて確認してください${low > 0 ? `(要確認 ${low}文)` : ''}。`
@@ -228,15 +237,24 @@ const PassageCard: React.FC<PassageCardProps> = ({ passage, onChange, onDelete }
       const all = sentences.map((s, i) => ({ no: i + 1, en: s.en }));
       const res = await translateSentences(all, targets.map(({ s, no }) => ({ no, en: s.en })));
       const stamp = nowIso();
-      const byId = new Map(targets.map(({ s, no }) => [s.id, res.translations.get(no)]));
-      commit(
-        passage.sentences.map((s) => {
-          const ja = byId.get(s.id);
-          return ja ? { ...s, ja, reviewed: false, updatedAt: stamp } : s;
-        })
+      let applied = 0;
+      const byId = new Map(targets.map(({ s, no }) => [s.id, { before: s, ja: res.translations.get(no) }]));
+      onChange(
+        (p) => ({
+          ...p,
+          sentences: p.sentences.map((s) => {
+            const t = byId.get(s.id);
+            // 待っている間に英文や訳を直した文は、その内容を優先する
+            if (!t?.ja || s.en !== t.before.en || s.ja !== t.before.ja) return s;
+            applied++;
+            return { ...s, ja: t.ja, reviewed: false, updatedAt: stamp };
+          }),
+        }),
+        []
       );
       setMessage(
-        `${res.translations.size}文の全訳を作りました(${res.models.join(', ')}・${res.calls}回消費)。下書きなので、確認してください。` +
+        `${applied}文の全訳を作りました(${res.models.join(', ')}・${res.calls}回消費)。下書きなので、確認してください。` +
+          (applied < res.translations.size ? ` 途中で変更された ${res.translations.size - applied}文は、そのままにしました。` : '') +
           (res.missing.length > 0 ? ` 訳が返らなかった文: ${res.missing.join(', ')}` : '')
       );
       setPanel(null);
@@ -261,15 +279,24 @@ const PassageCard: React.FC<PassageCardProps> = ({ passage, onChange, onDelete }
       const all = sentences.map((s, i) => ({ no: i + 1, en: s.en }));
       const res = await structureSentences(all, stTargets.map(({ s, no }) => ({ no, en: s.en })), undefined, (d, t) => setProgress(`${d}/${t}`));
       const stamp = nowIso();
-      const byId = new Map(stTargets.map(({ s, no }) => [s.id, res.structures.get(no)]));
-      commit(
-        passage.sentences.map((s) => {
-          const st = byId.get(s.id);
-          return st ? { ...s, structure: st, structureReviewed: false, updatedAt: stamp } : s;
-        })
+      let applied = 0;
+      const byId = new Map(stTargets.map(({ s, no }) => [s.id, { before: s, st: res.structures.get(no) }]));
+      onChange(
+        (p) => ({
+          ...p,
+          sentences: p.sentences.map((s) => {
+            const t = byId.get(s.id);
+            const untouched = t && s.en === t.before.en && JSON.stringify(s.structure) === JSON.stringify(t.before.structure);
+            if (!t?.st || !untouched) return s;
+            applied++;
+            return { ...s, structure: t.st, structureReviewed: false, updatedAt: stamp };
+          }),
+        }),
+        []
       );
       setMessage(
-        `${res.structures.size}文の品詞分解を作りました(${res.models.join(', ')}・${res.calls}回消費)。下書きです。品詞・役割は誤りやすいので、確認して直してください。` +
+        `${applied}文の品詞分解を作りました(${res.models.join(', ')}・${res.calls}回消費)。下書きです。品詞・役割は誤りやすいので、確認して直してください。` +
+          (applied < res.structures.size ? ` 途中で変更された ${res.structures.size - applied}文は、そのままにしました。` : '') +
           (res.repaired.length > 0 ? ` 語の分け方を英文に合わせて補正した文: ${res.repaired.join(', ')}。` : '') +
           (res.missing.length > 0 ? ` 使える結果が返らなかった文: ${res.missing.join(', ')}(もう一度実行できます)。` : '')
       );
